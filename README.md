@@ -1,5 +1,7 @@
 # Flipper Smart IR Remote (Akıllı IR Kumanda)
 
+[![Build](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml/badge.svg)](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml)
+
 A universal TV remote for Flipper Zero that works on **code families** (protocol + address)
 instead of blindly firing a list of Power codes. Once one code hits, it opens **every button**
 of that TV's remote and saves it as a normal `.ir` file you can use in the stock Infrared app.
@@ -64,7 +66,7 @@ ufbt                 # build -> dist/uni_ir.fap
 ufbt launch          # install & run on a connected Flipper
 ```
 
-Developed and tested on **Unleashed** firmware (`unlshd-097`). The app has been exercised on a real
+Developed and tested on **Unleashed** firmware (`unlshd-097`); CI builds it against both the Unleashed and the official release SDK. The app has been exercised on a real
 Flipper (scan, identify screen, brand list, save, explorer), but the codes have **not yet been
 verified against many real TVs** — reports are welcome.
 
