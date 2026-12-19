@@ -1,0 +1,39 @@
+name: SmartIRRemote
+options:
+  bundleIdPrefix: io.github.bcanata
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  SmartIRKit:
+    path: ../..
+targets:
+  SmartIRRemote:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../../files
+        type: folder
+        buildPhase: resources
+        name: Databases
+    dependencies:
+      - package: SmartIRKit
+        product: SmartIRKit
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Smart IR
+        CFBundleShortVersionString: "0.9"
+        CFBundleVersion: "1"
+        NSBluetoothAlwaysUsageDescription: Connects to your Flipper Zero to send and receive infrared signals.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CFBundleLocalizations: [en, tr]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.bcanata.smartirremote
+        DEVELOPMENT_TEAM: 3RX2HJ3953
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO

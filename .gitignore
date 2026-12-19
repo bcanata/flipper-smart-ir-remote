@@ -9,3 +9,6 @@ test/kod_test
 .DS_Store
 .cache/
 tools/.cache/
+.build/
+.swiftpm/
+apple/SmartIRApp/*.xcodeproj/

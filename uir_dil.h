@@ -62,6 +62,13 @@ typedef enum {
     Y_CIHAZ_KAPALI,
     Y_CIHAZ_ACIK,
     Y_DB_HATA,
+    Y_BAG_MENU,
+    Y_BAG_BEKLIYOR,
+    Y_BAG_BAGLI,
+    Y_BAG_KAPALI,
+    Y_BAG_HATA,
+    Y_BAG_SAYAC,
+    Y_BAG_KAPAT,
     Y_SAYISI,
 } YaziId;
 
@@ -117,6 +124,13 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_CIHAZ_KAPALI] = "device off",
     [Y_CIHAZ_ACIK] = "device on",
     [Y_DB_HATA] = "Database not found",
+    [Y_BAG_MENU] = "Phone link",
+    [Y_BAG_BEKLIYOR] = "Waiting for phone",
+    [Y_BAG_BAGLI] = "Phone connected",
+    [Y_BAG_KAPALI] = "Bluetooth off",
+    [Y_BAG_HATA] = "Bluetooth failed",
+    [Y_BAG_SAYAC] = "%lu commands",
+    [Y_BAG_KAPAT] = "Close",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -171,6 +185,13 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_CIHAZ_KAPALI] = "cihaz kapali",
     [Y_CIHAZ_ACIK] = "cihaz acik",
     [Y_DB_HATA] = "Veritabani yok",
+    [Y_BAG_MENU] = "Telefon baglantisi",
+    [Y_BAG_BEKLIYOR] = "Telefon bekleniyor",
+    [Y_BAG_BAGLI] = "Telefon bagli",
+    [Y_BAG_KAPALI] = "Bluetooth kapali",
+    [Y_BAG_HATA] = "Bluetooth acilamadi",
+    [Y_BAG_SAYAC] = "%lu komut",
+    [Y_BAG_KAPAT] = "Kapat",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */

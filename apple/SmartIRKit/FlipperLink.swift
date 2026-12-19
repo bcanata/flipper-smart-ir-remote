@@ -1,0 +1,402 @@
+// Flipper "Telefon baglantisi" modu icin BLE istemcisi (docs/PROTOCOL.md).
+// Cerceveleme Flipper ile ayni C kodunu (uir_proto.c) kullanir.
+import CoreBluetooth
+import CUIR
+import Foundation
+
+public enum LinkError: Error, CustomStringConvertible {
+    case bluetoothUnavailable(String)
+    case notFound
+    case notConnected
+    case timeout(String)
+    case status(request: UInt8, code: UInt8)
+    case badResponse(String)
+
+    public var description: String {
+        switch self {
+        case .bluetoothUnavailable(let s): return "Bluetooth unavailable (\(s))"
+        case .notFound: return "Flipper not found (is Phone link open?)"
+        case .notConnected: return "not connected"
+        case .timeout(let s): return "timeout: \(s)"
+        case .status(let r, let c): return String(format: "request 0x%02X failed with status %d", r, c)
+        case .badResponse(let s): return "bad response: \(s)"
+        }
+    }
+}
+
+public struct HelloInfo: Sendable {
+    public let protocolVersion: UInt8
+    public let maxPayload: Int
+    public let appVersion: String
+    public let deviceName: String
+}
+
+public struct IrEvent: Sendable {
+    public let decoded: Bool
+    public let protocolName: String
+    public let address: UInt32
+    public let command: UInt32
+    public let rawCount: Int
+}
+
+public enum MsgType: UInt8 {
+    case hello = 0x01, send = 0x02, sendRaw = 0x03, listen = 0x04
+    case fileBegin = 0x05, fileData = 0x06, fileEnd = 0x07, ping = 0x08
+    case result = 0x80, helloResp = 0x81, irEvent = 0x90
+}
+
+struct Frame {
+    let type: UInt8
+    let id: UInt8
+    let payload: [UInt8]
+}
+
+/// Cerceve kodlama/cozme (C cekirdegi uzerinden)
+enum Codec {
+    static let maxPayload = 480
+
+    static func encode(type: UInt8, id: UInt8, payload: [UInt8]) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: maxPayload + 6)
+        let n = payload.withUnsafeBufferPointer { p in
+            out.withUnsafeMutableBufferPointer { o in
+                uir_cerceve_kodla(type, id, p.baseAddress, UInt16(payload.count), o.baseAddress)
+            }
+        }
+        return Array(out.prefix(n))
+    }
+
+    final class Decoder {
+        private var state = UirCozucu()
+        private var frame = UirCerceve()
+        init() { uir_cozucu_sifirla(&state) }
+        func reset() { uir_cozucu_sifirla(&state) }
+        func feed(_ data: Data) -> [Frame] {
+            var frames: [Frame] = []
+            for b in data where uir_cozucu_bayt(&state, b, &frame) {
+                let n = Int(frame.uzunluk)
+                let payload = withUnsafeBytes(of: &frame.yuk) { Array($0.prefix(n)) }
+                frames.append(Frame(type: frame.tur, id: frame.id, payload: payload))
+            }
+            return frames
+        }
+    }
+}
+
+/// Istekleri sirayla calistirmak icin basit asenkron kilit (dur-bekle akisi)
+actor RequestGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func acquire() async {
+        if !busy { busy = true; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func release() {
+        if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
+    }
+}
+
+public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable {
+    public static let serviceUUID = CBUUID(string: "8FE5B3D5-2E7F-4A98-2A48-7ACC60FE0000")
+    public static let rxUUID = CBUUID(string: "19ED82AE-ED21-4C9D-4145-228E62FE0000")  // telefon -> Flipper
+    public static let txUUID = CBUUID(string: "19ED82AE-ED21-4C9D-4145-228E61FE0000")  // Flipper -> telefon
+
+    public var namePrefix = "SmartIR"
+    public var onEvent: (@Sendable (IrEvent) -> Void)?
+    public var onLog: (@Sendable (String) -> Void)?
+    public var onDisconnect: (@Sendable () -> Void)?
+    public private(set) var deviceName: String?
+
+    private let queue = DispatchQueue(label: "smartir.ble")
+    private var central: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var rxChar: CBCharacteristic?
+    private var txChar: CBCharacteristic?
+    private let decoder = Codec.Decoder()
+    private let gate = RequestGate()
+    private var nextId: UInt8 = 1
+
+    private var stateWaiter: CheckedContinuation<Void, Error>?
+    private var connectWaiter: CheckedContinuation<Void, Error>?
+    private var writeWaiter: CheckedContinuation<Void, Error>?
+    private var responseWaiter: (id: UInt8, cont: CheckedContinuation<Frame, Error>)?
+
+    public override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: queue)
+    }
+
+    // MARK: - Baglanti
+
+    public func connect(timeout: TimeInterval = 20) async throws {
+        try await waitPoweredOn()
+        try await withTimeout(timeout, "connect") { [self] in
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                queue.async { [self] in
+                    connectWaiter = c
+                    log("scanning for '\(namePrefix)…'")
+                    central.scanForPeripherals(withServices: nil, options: nil)
+                }
+            }
+        }
+    }
+
+    public func disconnect() {
+        queue.sync {
+            if let p = peripheral { central.cancelPeripheralConnection(p) }
+            peripheral = nil
+            rxChar = nil
+            txChar = nil
+        }
+    }
+
+    public var isConnected: Bool { queue.sync { rxChar != nil && txChar != nil } }
+
+    private func waitPoweredOn() async throws {
+        if queue.sync(execute: { central.state }) == .poweredOn { return }
+        try await withTimeout(10, "bluetooth") { [self] in
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                queue.async { [self] in
+                    if central.state == .poweredOn { c.resume() } else { stateWaiter = c }
+                }
+            }
+        }
+    }
+
+    // MARK: - Komutlar
+
+    public func hello() async throws -> HelloInfo {
+        let f = try await request(.hello, [])
+        guard f.type == MsgType.helloResp.rawValue, f.payload.count >= 4 else {
+            throw LinkError.badResponse("hello")
+        }
+        var r = Reader(f.payload)
+        let ver = r.u8(), maxp = Int(r.u16()), app = r.str(), dev = r.str()
+        return HelloInfo(protocolVersion: ver, maxPayload: maxp, appVersion: app, deviceName: dev)
+    }
+
+    public func ping() async throws { _ = try await request(.ping, []) }
+
+    public func send(protocolName: String, address: UInt32, command: UInt32) async throws {
+        var p: [UInt8] = [UInt8(protocolName.utf8.count)] + Array(protocolName.utf8)
+        p += le32(address) + le32(command)
+        _ = try await request(.send, p)
+    }
+
+    /// Ham sinyal: en fazla 235 surelik parcalar halinde gonderilir
+    public func sendRaw(frequency: UInt32, dutyPercent: UInt8, timings: [UInt16]) async throws {
+        precondition(!timings.isEmpty && timings.count <= 1024)
+        let parca = (Codec.maxPayload - 9) / 2
+        var ofs = 0
+        while ofs < timings.count {
+            let k = min(parca, timings.count - ofs)
+            var p = le32(frequency) + [dutyPercent] + le16(UInt16(timings.count)) + le16(UInt16(ofs))
+            for t in timings[ofs..<ofs + k] { p += le16(t) }
+            _ = try await request(.sendRaw, p)
+            ofs += k
+        }
+    }
+
+    public func listen(_ on: Bool) async throws { _ = try await request(.listen, [on ? 1 : 0]) }
+
+    /// .ir dosyasini /ext/infrared/<name>.ir olarak yazar
+    public func writeFile(name: String, contents: Data) async throws {
+        let ad = Array(name.utf8.prefix(32))
+        _ = try await request(.fileBegin, [UInt8(ad.count)] + ad)
+        var ofs = 0
+        let bytes = [UInt8](contents)
+        while ofs < bytes.count {
+            let k = min(Codec.maxPayload, bytes.count - ofs)
+            _ = try await request(.fileData, Array(bytes[ofs..<ofs + k]))
+            ofs += k
+        }
+        _ = try await request(.fileEnd, [])
+    }
+
+    // MARK: - Istek / yanit
+
+    private func request(_ type: MsgType, _ payload: [UInt8], timeout: TimeInterval = 6) async throws -> Frame {
+        await gate.acquire()
+        defer { Task { await gate.release() } }
+        guard isConnected else { throw LinkError.notConnected }
+        let id: UInt8 = queue.sync {
+            let i = nextId
+            nextId = nextId == 255 ? 1 : nextId + 1
+            return i
+        }
+        let frame = Codec.encode(type: type.rawValue, id: id, payload: payload)
+        let f = try await withTimeout(timeout, "response to 0x\(String(type.rawValue, radix: 16))") { [self] in
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Frame, Error>) in
+                queue.async { [self] in
+                    responseWaiter = (id, c)
+                    Task { [self] in
+                        do { try await write(frame) } catch {
+                            queue.async { [self] in
+                                if let w = responseWaiter, w.id == id { responseWaiter = nil; w.cont.resume(throwing: error) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if f.type == MsgType.result.rawValue {
+            guard f.payload.count >= 2 else { throw LinkError.badResponse("result") }
+            if f.payload[1] != 0 { throw LinkError.status(request: f.payload[0], code: f.payload[1]) }
+        }
+        return f
+    }
+
+    private func write(_ bytes: [UInt8]) async throws {
+        guard let p = queue.sync(execute: { peripheral }), let rx = queue.sync(execute: { rxChar }) else {
+            throw LinkError.notConnected
+        }
+        let mtu = max(20, p.maximumWriteValueLength(for: .withResponse))
+        var ofs = 0
+        while ofs < bytes.count {
+            let chunk = Data(bytes[ofs..<min(bytes.count, ofs + mtu)])
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                queue.async { [self] in
+                    writeWaiter = c
+                    p.writeValue(chunk, for: rx, type: .withResponse)
+                }
+            }
+            ofs += chunk.count
+        }
+    }
+
+    // MARK: - CoreBluetooth
+
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            stateWaiter?.resume(); stateWaiter = nil
+        case .unauthorized:
+            stateWaiter?.resume(throwing: LinkError.bluetoothUnavailable("unauthorized")); stateWaiter = nil
+        case .poweredOff, .unsupported:
+            stateWaiter?.resume(throwing: LinkError.bluetoothUnavailable("off")); stateWaiter = nil
+        default: break
+        }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
+                               advertisementData: [String: Any], rssi: NSNumber) {
+        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
+        guard name.hasPrefix(namePrefix), peripheral == nil else { return }
+        log("found \(name) rssi \(rssi), connecting")
+        deviceName = name
+        peripheral = p
+        central.stopScan()
+        p.delegate = self
+        central.connect(p, options: nil)
+    }
+
+    public func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        log("connected, discovering services")
+        p.discoverServices([Self.serviceUUID])
+    }
+
+    public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        fail(error ?? LinkError.notConnected)
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        log("disconnected \(error.map { "(\($0.localizedDescription))" } ?? "")")
+        peripheral = nil
+        rxChar = nil
+        txChar = nil
+        decoder.reset()
+        fail(LinkError.notConnected)
+        onDisconnect?()
+    }
+
+    public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+            return fail(LinkError.badResponse("serial service missing"))
+        }
+        p.discoverCharacteristics([Self.rxUUID, Self.txUUID], for: s)
+    }
+
+    public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        rxChar = s.characteristics?.first { $0.uuid == Self.rxUUID }
+        txChar = s.characteristics?.first { $0.uuid == Self.txUUID }
+        guard let tx = txChar, rxChar != nil else { return fail(LinkError.badResponse("characteristics missing")) }
+        p.setNotifyValue(true, for: tx)  // korumali: ilk seferde eslesme (PIN onayi) baslar
+    }
+
+    public func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        if let error { return fail(error) }
+        log("subscribed, link ready")
+        connectWaiter?.resume(); connectWaiter = nil
+    }
+
+    public func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        let w = writeWaiter
+        writeWaiter = nil
+        if let error { w?.resume(throwing: error) } else { w?.resume() }
+    }
+
+    public func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        guard c.uuid == Self.txUUID, let v = c.value else { return }
+        for f in decoder.feed(v) {
+            if f.type == MsgType.irEvent.rawValue {
+                if let e = Self.parseEvent(f.payload) { onEvent?(e) }
+            } else if let w = responseWaiter, w.id == f.id {
+                responseWaiter = nil
+                w.cont.resume(returning: f)
+            } else {
+                log("unexpected frame type 0x\(String(f.type, radix: 16)) id \(f.id)")
+            }
+        }
+    }
+
+    // MARK: - Yardimcilar
+
+    private func fail(_ e: Error) {
+        connectWaiter?.resume(throwing: e); connectWaiter = nil
+        writeWaiter?.resume(throwing: e); writeWaiter = nil
+        if let w = responseWaiter { responseWaiter = nil; w.cont.resume(throwing: e) }
+    }
+
+    private func log(_ s: String) { onLog?(s) }
+
+    static func parseEvent(_ p: [UInt8]) -> IrEvent? {
+        var r = Reader(p)
+        guard !p.isEmpty else { return nil }
+        if r.u8() == 1 {
+            let name = r.str()
+            return IrEvent(decoded: true, protocolName: name, address: r.u32(), command: r.u32(), rawCount: 0)
+        }
+        return IrEvent(decoded: false, protocolName: "", address: 0, command: 0, rawCount: Int(r.u16()))
+    }
+
+    private func withTimeout<T: Sendable>(_ s: TimeInterval, _ what: String,
+                                          _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { g in
+            g.addTask { try await op() }
+            g.addTask {
+                try await Task.sleep(nanoseconds: UInt64(s * 1e9))
+                throw LinkError.timeout(what)
+            }
+            defer { g.cancelAll() }
+            guard let v = try await g.next() else { throw LinkError.timeout(what) }
+            return v
+        }
+    }
+}
+
+func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * $0)) & 0xFF) } }
+
+struct Reader {
+    let b: [UInt8]
+    var i = 0
+    init(_ b: [UInt8]) { self.b = b }
+    mutating func u8() -> UInt8 { i < b.count ? { defer { i += 1 }; return b[i] }() : 0 }
+    mutating func u16() -> UInt16 { UInt16(u8()) | UInt16(u8()) << 8 }
+    mutating func u32() -> UInt32 { UInt32(u16()) | UInt32(u16()) << 16 }
+    mutating func str() -> String {
+        let n = Int(u8())
+        let s = String(decoding: b[min(i, b.count)..<min(i + n, b.count)], as: UTF8.self)
+        i += n
+        return s
+    }
+}

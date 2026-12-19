@@ -33,6 +33,8 @@
 #include "uir_kod.h"
 #include "uni_ir_icons.h"
 #include "uir_dil.h"
+#include "uir_proto.h"
+#include "uir_ble.h"
 
 #define DIL_YOL APP_DATA_PATH("dil")
 #define KAT_YOL APP_DATA_PATH("kategori")
@@ -73,6 +75,7 @@ typedef enum {
     VTara,
     VKumanda,
     VMarka,
+    VBag,
     VTani,
     VGezgin,
     VAd,
@@ -83,6 +86,7 @@ typedef enum {
     MenuTani,
     MenuSetler,
     MenuKat,
+    MenuBag,
     MenuDil,
 } MenuId;
 
@@ -197,7 +201,28 @@ typedef struct {
     int16_t marka_idx; /* >=0: tarama bu markanin kodlariyla sinirli */
     char marka_ad[24];
     char baslik[32]; /* acik kumandanin set adi */
+
+    /* telefon baglantisi (docs/PROTOCOL.md) */
+    View* v_bag;
+    UirBle* ble;
+    FuriStreamBuffer* bag_akis;
+    FuriThread* bag_is;
+    volatile bool bag_calis;
+    UirCozucu bag_coz;
+    uint32_t* bag_ham;
+    uint16_t bag_ham_top, bag_ham_say;
+    File* bag_dosya;
+    uint32_t bag_dosya_boy;
+    InfraredWorker* bag_rx;
+    uint32_t bag_sayac;
 } App;
+
+typedef struct {
+    uint8_t durum; /* UirBleDurum, 255 = acilamadi */
+    char ad[24];
+    char son[32];
+    uint32_t sayac;
+} BagModel;
 
 #define MARKA_SATIR    4
 #define MARKA_KOD_MAX  32
@@ -1110,6 +1135,7 @@ static bool marka_giris(InputEvent* e, void* ctx) {
 
 static void ayar_kaydet(App* a);
 static void ana_menu_kur(App* a);
+static void bag_ac(App* a);
 
 static void menu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
@@ -1153,7 +1179,347 @@ static void menu_cb(void* ctx, uint32_t idx) {
     case MenuSetler:
         marka_ac(a);
         break;
+    case MenuBag:
+        bag_ac(a);
+        break;
     }
+}
+
+/* ---------- telefon baglantisi ---------- */
+
+static void bag_model(App* a, const char* son) {
+    with_view_model(
+        a->v_bag,
+        BagModel * m,
+        {
+            if(son) strlcpy(m->son, son, sizeof(m->son));
+            m->sayac = a->bag_sayac;
+        },
+        true);
+}
+
+static void bag_yanit(App* a, uint8_t tur, uint8_t id, const uint8_t* yuk, uint16_t n) {
+    uint8_t buf[UIR_PROTO_CERCEVE_MAX];
+    size_t k = uir_cerceve_kodla(tur, id, yuk, n, buf);
+    if(k) uir_ble_gonder(a->ble, buf, (uint16_t)k);
+}
+
+static void bag_sonuc(App* a, const UirCerceve* f, uint8_t durum) {
+    uint8_t y[2] = {f->tur, durum};
+    bag_yanit(a, UirMsgResult, f->id, y, 2);
+}
+
+static void bag_rx_cb(void* ctx, InfraredWorkerSignal* sig) {
+    App* a = ctx;
+    uint8_t y[64];
+    uint16_t n;
+    if(infrared_worker_signal_is_decoded(sig)) {
+        const InfraredMessage* m = infrared_worker_get_decoded_signal(sig);
+        const char* pr = infrared_get_protocol_name(m->protocol);
+        uint8_t l = (uint8_t)strlen(pr);
+        y[0] = 1;
+        y[1] = l;
+        memcpy(y + 2, pr, l);
+        uir_yaz_u32(y + 2 + l, m->address);
+        uir_yaz_u32(y + 6 + l, m->command);
+        n = (uint16_t)(10 + l);
+    } else {
+        const uint32_t* t;
+        size_t say;
+        infrared_worker_get_raw_signal(sig, &t, &say);
+        y[0] = 0;
+        uir_yaz_u16(y + 1, (uint16_t)say);
+        n = 3;
+    }
+    bag_yanit(a, UirMsgIrEvent, 0, y, n);
+}
+
+static void bag_dinle(App* a, bool ac) {
+    if(ac && !a->bag_rx) {
+        a->bag_rx = infrared_worker_alloc();
+        infrared_worker_rx_enable_signal_decoding(a->bag_rx, true);
+        infrared_worker_rx_enable_blink_on_receiving(a->bag_rx, true);
+        infrared_worker_rx_set_received_signal_callback(a->bag_rx, bag_rx_cb, a);
+        infrared_worker_rx_start(a->bag_rx);
+    } else if(!ac && a->bag_rx) {
+        infrared_worker_rx_stop(a->bag_rx);
+        infrared_worker_free(a->bag_rx);
+        a->bag_rx = NULL;
+    }
+}
+
+static void bag_dosya_kapat(App* a) {
+    if(!a->bag_dosya) return;
+    storage_file_close(a->bag_dosya);
+    storage_file_free(a->bag_dosya);
+    a->bag_dosya = NULL;
+}
+
+static uint8_t bag_dosya_ac(App* a, const UirCerceve* f) {
+    if(f->uzunluk < 1 || f->yuk[0] + 1 > f->uzunluk) return UirDurumBozukArguman;
+    char ad[33];
+    uint8_t j = 0;
+    for(uint8_t i = 0; i < f->yuk[0] && j < 32; i++) {
+        char c = (char)f->yuk[1 + i];
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+            ad[j++] = c;
+    }
+    ad[j] = 0;
+    if(!j) return UirDurumBozukArguman;
+    bag_dosya_kapat(a);
+    storage_simply_mkdir(a->storage, KAYIT_DIZIN);
+    FuriString* yol = furi_string_alloc_printf("%s/%s.ir", KAYIT_DIZIN, ad);
+    for(int n = 2; storage_file_exists(a->storage, furi_string_get_cstr(yol)) && n < 100; n++)
+        furi_string_printf(yol, "%s/%s_%d.ir", KAYIT_DIZIN, ad, n);
+    a->bag_dosya = storage_file_alloc(a->storage);
+    bool ok = storage_file_open(a->bag_dosya, furi_string_get_cstr(yol), FSAM_WRITE, FSOM_CREATE_NEW);
+    furi_string_free(yol);
+    if(!ok) {
+        storage_file_free(a->bag_dosya);
+        a->bag_dosya = NULL;
+        return UirDurumGirisCikis;
+    }
+    a->bag_dosya_boy = 0;
+    return UirDurumTamam;
+}
+
+static void bag_isle(App* a, const UirCerceve* f) {
+    uint8_t durum = UirDurumTamam;
+    char son[32] = "";
+    switch(f->tur) {
+    case UirMsgHello: {
+        uint8_t y[64];
+        const char* surum = "0.9";
+        const char* cihaz = furi_hal_version_get_name_ptr();
+        if(!cihaz) cihaz = "Zero";
+        uint8_t n = 0;
+        y[n++] = UIR_PROTO_SURUM;
+        uir_yaz_u16(y + n, UIR_PROTO_YUK_MAX);
+        n += 2;
+        y[n++] = (uint8_t)strlen(surum);
+        memcpy(y + n, surum, strlen(surum));
+        n += strlen(surum);
+        uint8_t l = 0;
+        while(l < 20 && cihaz[l]) l++;
+        y[n++] = l;
+        memcpy(y + n, cihaz, l);
+        n += l;
+        bag_yanit(a, UirMsgHelloResp, f->id, y, n);
+        bag_model(a, "HELLO");
+        return;
+    }
+    case UirMsgSend: {
+        uint8_t l = f->uzunluk ? f->yuk[0] : 0;
+        if(f->uzunluk != 1 + l + 8 || l == 0 || l > 15) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        char pr[16];
+        memcpy(pr, f->yuk + 1, l);
+        pr[l] = 0;
+        InfraredProtocol p = infrared_get_protocol_by_name(pr);
+        if(!infrared_is_protocol_valid(p)) {
+            durum = UirDurumDesteklenmiyor;
+            break;
+        }
+        if(a->bag_rx) {
+            durum = UirDurumMesgul;
+            break;
+        }
+        InfraredMessage m = {
+            .protocol = p, .address = uir_u32(f->yuk + 1 + l), .command = uir_u32(f->yuk + 5 + l)};
+        size_t tekrar = infrared_get_protocol_min_repeat_count(p);
+        infrared_send(&m, tekrar < 1 ? 1 : (int)tekrar);
+        notification_message(a->notif, &sequence_blink_magenta_10);
+        snprintf(son, sizeof(son), "%s %lX/%lX", pr, (unsigned long)m.address, (unsigned long)m.command);
+        break;
+    }
+    case UirMsgSendRaw: {
+        if(f->uzunluk < 9 || (f->uzunluk - 9) % 2) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        uint32_t frek = uir_u32(f->yuk);
+        uint8_t duty = f->yuk[4];
+        uint16_t top = uir_u16(f->yuk + 5), ofs = uir_u16(f->yuk + 7);
+        uint16_t k = (f->uzunluk - 9) / 2;
+        if(top == 0 || top > 1024 || ofs + k > top || duty == 0 || duty > 100 || frek < 10000 ||
+           frek > 60000) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        if(ofs == 0) {
+            free(a->bag_ham);
+            a->bag_ham = malloc(sizeof(uint32_t) * top);
+            a->bag_ham_top = top;
+            a->bag_ham_say = 0;
+        }
+        if(!a->bag_ham || top != a->bag_ham_top || ofs != a->bag_ham_say) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        for(uint16_t i = 0; i < k; i++) a->bag_ham[ofs + i] = uir_u16(f->yuk + 9 + 2 * i);
+        a->bag_ham_say = ofs + k;
+        if(a->bag_ham_say == top) {
+            if(a->bag_rx) {
+                durum = UirDurumMesgul;
+            } else {
+                infrared_send_raw_ext(a->bag_ham, top, true, frek, duty / 100.0f);
+                notification_message(a->notif, &sequence_blink_magenta_10);
+                snprintf(son, sizeof(son), "RAW %u", top);
+            }
+            free(a->bag_ham);
+            a->bag_ham = NULL;
+        }
+        break;
+    }
+    case UirMsgListen:
+        if(f->uzunluk != 1) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        bag_dinle(a, f->yuk[0] != 0);
+        strlcpy(son, f->yuk[0] ? "LISTEN on" : "LISTEN off", sizeof(son));
+        break;
+    case UirMsgFileBegin:
+        durum = bag_dosya_ac(a, f);
+        strlcpy(son, "FILE", sizeof(son));
+        break;
+    case UirMsgFileData:
+        if(!a->bag_dosya) {
+            durum = UirDurumBozukArguman;
+        } else if(a->bag_dosya_boy + f->uzunluk > 65536) {
+            bag_dosya_kapat(a);
+            durum = UirDurumBozukArguman;
+        } else if(storage_file_write(a->bag_dosya, f->yuk, f->uzunluk) != f->uzunluk) {
+            bag_dosya_kapat(a);
+            durum = UirDurumGirisCikis;
+        } else {
+            a->bag_dosya_boy += f->uzunluk;
+        }
+        break;
+    case UirMsgFileEnd:
+        if(!a->bag_dosya) durum = UirDurumBozukArguman;
+        bag_dosya_kapat(a);
+        strlcpy(son, "FILE saved", sizeof(son));
+        break;
+    case UirMsgPing:
+        break;
+    default:
+        durum = UirDurumDesteklenmiyor;
+    }
+    a->bag_sayac++;
+    bag_sonuc(a, f, durum);
+    bag_model(a, son[0] ? son : NULL);
+}
+
+static int32_t bag_dongu(void* ctx) {
+    App* a = ctx;
+    uint8_t buf[64];
+    UirCerceve* f = malloc(sizeof(UirCerceve));
+    while(a->bag_calis) {
+        size_t n = furi_stream_buffer_receive(a->bag_akis, buf, sizeof(buf), 100);
+        for(size_t i = 0; i < n; i++)
+            if(uir_cozucu_bayt(&a->bag_coz, buf[i], f)) bag_isle(a, f);
+    }
+    free(f);
+    return 0;
+}
+
+static void bag_al_cb(const uint8_t* veri, uint16_t n, void* ctx) {
+    App* a = ctx;
+    furi_stream_buffer_send(a->bag_akis, veri, n, 0);
+}
+
+static void bag_durum_cb(UirBleDurum d, void* ctx) {
+    App* a = ctx;
+    if(d != UirBleBagli) {
+        uir_cozucu_sifirla(&a->bag_coz);
+    }
+    with_view_model(a->v_bag, BagModel * m, { m->durum = d; }, true);
+}
+
+static void bag_ac(App* a) {
+    with_view_model(
+        a->v_bag,
+        BagModel * m,
+        {
+            m->durum = UirBleKapali;
+            m->ad[0] = 0;
+            m->son[0] = 0;
+            m->sayac = 0;
+        },
+        true);
+    view_dispatcher_switch_to_view(a->vd, VBag);
+    a->bag_sayac = 0;
+    uir_cozucu_sifirla(&a->bag_coz);
+    a->bag_akis = furi_stream_buffer_alloc(1024, 1);
+    a->ble = uir_ble_baslat(bag_al_cb, bag_durum_cb, a);
+    if(!a->ble) {
+        furi_stream_buffer_free(a->bag_akis);
+        a->bag_akis = NULL;
+        with_view_model(a->v_bag, BagModel * m, { m->durum = 255; }, true);
+        return;
+    }
+    with_view_model(a->v_bag, BagModel * m, { strlcpy(m->ad, uir_ble_ad(a->ble), sizeof(m->ad)); }, true);
+    a->bag_calis = true;
+    a->bag_is = furi_thread_alloc_ex("UniIrBag", 3 * 1024, bag_dongu, a);
+    furi_thread_start(a->bag_is);
+}
+
+static void bag_durdur(App* a) {
+    if(a->bag_is) {
+        a->bag_calis = false;
+        furi_thread_join(a->bag_is);
+        furi_thread_free(a->bag_is);
+        a->bag_is = NULL;
+    }
+    bag_dinle(a, false);
+    bag_dosya_kapat(a);
+    free(a->bag_ham);
+    a->bag_ham = NULL;
+    if(a->ble) {
+        uir_ble_durdur(a->ble);
+        a->ble = NULL;
+    }
+    if(a->bag_akis) {
+        furi_stream_buffer_free(a->bag_akis);
+        a->bag_akis = NULL;
+    }
+}
+
+static void bag_ciz(Canvas* c, void* model) {
+    BagModel* m = model;
+    char s[40];
+    canvas_clear(c);
+    canvas_draw_icon(c, 0, 0, &I_bag_14x14);
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 18, 11, Y(Y_BAG_MENU));
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str(c, 0, 25, m->ad[0] ? m->ad : "-");
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(
+        c,
+        0,
+        38,
+        m->durum == 255             ? Y(Y_BAG_HATA) :
+        m->durum == UirBleBagli     ? Y(Y_BAG_BAGLI) :
+        m->durum == UirBleBekliyor  ? Y(Y_BAG_BEKLIYOR) :
+                                      Y(Y_BAG_KAPALI));
+    canvas_set_font(c, FontSecondary);
+    snprintf(s, sizeof(s), Y(Y_BAG_SAYAC), (unsigned long)m->sayac);
+    canvas_draw_str(c, 0, 49, s);
+    canvas_draw_str_aligned(c, 127, 41, AlignRight, AlignTop, m->son);
+    elements_button_left(c, Y(Y_BAG_KAPAT));
+}
+
+static bool bag_giris(InputEvent* e, void* ctx) {
+    App* a = ctx;
+    if((e->key == InputKeyBack || e->key == InputKeyLeft) && e->type == InputTypeShort) {
+        bag_durdur(a);
+        view_dispatcher_switch_to_view(a->vd, VMenu);
+    }
+    return true;
 }
 
 static uint8_t ayar_oku(App* a, const char* yol, uint8_t ust, uint8_t vars) {
@@ -1192,6 +1558,7 @@ static void ana_menu_kur(App* a) {
     menu_add_item(a->menu, Y(Y_MARKA), &I_liste_14x14, MenuSetler, menu_cb, a);
     snprintf(a->kat_etiket, sizeof(a->kat_etiket), Y(Y_KAT_FMT), Y(kat_ad[a->kat]));
     menu_add_item(a->menu, a->kat_etiket, kat_ikon(a->kat), MenuKat, menu_cb, a);
+    menu_add_item(a->menu, Y(Y_BAG_MENU), &I_bag_14x14, MenuBag, menu_cb, a);
     menu_add_item(a->menu, Y(Y_DIL), &I_dil_14x14, MenuDil, menu_cb, a);
 }
 
@@ -1266,6 +1633,8 @@ int32_t uni_ir_app(void* p) {
 
     a->v_marka = ozel_view(a, marka_ciz, marka_giris, sizeof(MarkaModel));
     view_dispatcher_add_view(a->vd, VMarka, a->v_marka);
+    a->v_bag = ozel_view(a, bag_ciz, bag_giris, sizeof(BagModel));
+    view_dispatcher_add_view(a->vd, VBag, a->v_bag);
 
     a->kumanda = submenu_alloc();
     view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
@@ -1289,6 +1658,7 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_run(a->vd);
 
     /* kapanis */
+    bag_durdur(a);
     tani_durdur(a);
     furi_mutex_acquire(a->mtx, FuriWaitForever);
     a->tara_calis = false;
@@ -1302,6 +1672,7 @@ int32_t uni_ir_app(void* p) {
 
     view_dispatcher_remove_view(a->vd, VMenu);
     view_dispatcher_remove_view(a->vd, VMarka);
+    view_dispatcher_remove_view(a->vd, VBag);
     view_dispatcher_remove_view(a->vd, VKumanda);
     view_dispatcher_remove_view(a->vd, VAd);
     view_dispatcher_remove_view(a->vd, VTara);
@@ -1309,6 +1680,7 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_remove_view(a->vd, VGezgin);
     menu_free(a->menu);
     view_free(a->v_marka);
+    view_free(a->v_bag);
     submenu_free(a->kumanda);
     text_input_free(a->ad_giris);
     view_free(a->v_tara);
