@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-lang="en"
+      data-title-en="Smart IR Remote — universal remote for Flipper Zero"
+      data-title-tr="Smart IR Remote — Flipper Zero için evrensel kumanda">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart IR Remote — universal remote for Flipper Zero</title>
+  <meta name="description" content="Find the right infrared remote for your TV, audio system, projector or set-top box with your iPhone, and send it with your Flipper Zero.">
+  <link rel="icon" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/lang.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/logo.png" alt=""> Smart IR <span class="light">Remote</span></a>
+    <nav>
+      <a class="hide-sm" href="#how"><span lang="en">How it works</span><span lang="tr">Nasıl çalışır</span></a>
+      <a href="/support"><span lang="en">Support</span><span lang="tr">Destek</span></a>
+      <span class="langs"><button data-set="en">EN</button> <button data-set="tr">TR</button></span>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <img class="icon-big" src="/img/logo.png" alt="Smart IR Remote">
+      <h1 lang="en">The right remote,<br><em>found in seconds.</em></h1>
+      <h1 lang="tr">Doğru kumanda,<br><em>saniyeler içinde.</em></h1>
+      <p class="lead" lang="en">Lost the remote? Your iPhone searches thousands of TV, audio, projector and set-top box codes; your Flipper Zero sends them over infrared.</p>
+      <p class="lead" lang="tr">Kumanda mı kayboldu? iPhone binlerce TV, ses sistemi, projeksiyon ve uydu kodunu tarar; Flipper Zero kızılötesiyle gönderir.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/bcanata/flipper-smart-ir-remote/releases/latest">
+          <span lang="en">Get the Flipper app</span><span lang="tr">Flipper uygulamasını al</span></a>
+        <a class="btn ghost" href="https://github.com/bcanata/flipper-smart-ir-remote">
+          <span lang="en">Source code</span><span lang="tr">Kaynak kodu</span></a>
+      </div>
+      <p class="note" lang="en">iPhone app coming soon to the App Store. Requires a Flipper Zero.</p>
+      <p class="note" lang="tr">iPhone uygulaması yakında App Store'da. Flipper Zero gerekir.</p>
+    </div>
+    <div class="phones">
+      <img src="/img/home.jpg" alt="Home screen" loading="lazy">
+      <img src="/img/remote.jpg" alt="Remote screen" loading="lazy">
+    </div>
+  </div>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2 lang="en">Why it's faster</h2>
+    <h2 lang="tr">Neden daha hızlı</h2>
+    <div class="grid">
+      <div class="card"><div class="ico">🔎</div>
+        <h3 lang="en">Brand first</h3><h3 lang="tr">Önce marka</h3>
+        <p lang="en">Pick the brand and only the code families it really uses are tried — usually a handful instead of hundreds.</p>
+        <p lang="tr">Markayı seç; yalnız o markanın gerçekten kullandığı kod aileleri denenir — yüzlerce yerine genelde birkaç tane.</p></div>
+      <div class="card"><div class="ico">📡</div>
+        <h3 lang="en">Read a working remote</h3><h3 lang="tr">Çalışan kumandadan oku</h3>
+        <p lang="en">Point any remote at the Flipper, press a key, and the matching code family is opened as a full remote.</p>
+        <p lang="tr">Herhangi bir kumandayı Flipper'a doğrultup tuşa bas; eşleşen kod ailesi tam kumanda olarak açılır.</p></div>
+      <div class="card"><div class="ico">⭐</div>
+        <h3 lang="en">Keep it</h3><h3 lang="tr">Sakla</h3>
+        <p lang="en">Save the remote to your favorites on the phone, or to the Flipper itself so it works without the phone.</p>
+        <p lang="tr">Kumandayı telefondaki favorilerine ya da Flipper'ın kendisine kaydet; telefon olmadan da çalışır.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2 lang="en">How it works</h2>
+    <h2 lang="tr">Nasıl çalışır</h2>
+    <ol class="steps" lang="en">
+      <li>Install the free <b>Smart IR Remote</b> app on your Flipper Zero (copy the <code>.fap</code> from GitHub to <code>apps/Infrared</code>). It also works on its own, without a phone.</li>
+      <li>On the Flipper open <b>Smart IR Remote → Phone link</b>.</li>
+      <li>Open the iPhone app and connect. The first time, confirm the PIN on both screens.</li>
+      <li>Choose the device type and find your remote. The code databases and the search run on the phone; the Flipper only transmits.</li>
+    </ol>
+    <ol class="steps" lang="tr">
+      <li>Ücretsiz <b>Smart IR Remote</b> uygulamasını Flipper Zero'ya kur (GitHub'daki <code>.fap</code> dosyasını <code>apps/Infrared</code> klasörüne kopyala). Telefonsuz da tek başına çalışır.</li>
+      <li>Flipper'da <b>Smart IR Remote → Telefon bağlantısı</b>'nı aç.</li>
+      <li>iPhone uygulamasını açıp bağlan. İlk seferde iki ekrandaki PIN'i onayla.</li>
+      <li>Cihaz türünü seç ve kumandanı bul. Kod veritabanları ve arama telefonda çalışır; Flipper yalnız gönderir.</li>
+    </ol>
+    <p class="note" lang="en">Built-in codes come from the public-domain Flipper-IRDB. If your Flipper app carries a larger database, the iPhone app can copy it from your Flipper.</p>
+    <p class="note" lang="tr">Dahili kodlar kamu malı Flipper-IRDB'den gelir. Flipper'ındaki uygulamada daha büyük bir veritabanı varsa iPhone uygulaması onu Flipper'dan kopyalayabilir.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span lang="en">Smart IR Remote is an independent project and is not affiliated with Flipper Devices Inc. “Flipper Zero” is a trademark of its owner.</span>
+    <span lang="tr">Smart IR Remote bağımsız bir projedir; Flipper Devices Inc. ile bağlantılı değildir. “Flipper Zero” sahibinin markasıdır.</span>
+    <span><a href="/privacy"><span lang="en">Privacy</span><span lang="tr">Gizlilik</span></a> · <a href="/support"><span lang="en">Support</span><span lang="tr">Destek</span></a></span>
+  </div>
+</footer>
+</body>
+</html>

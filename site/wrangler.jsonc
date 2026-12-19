@@ -1,0 +1,13 @@
+{
+  // smartir.canata.dev: tanitim, gizlilik ve destek sayfalari (statik)
+  "name": "smartir-site",
+  "compatibility_date": "2026-12-01",
+  "account_id": "6bce1ffb042bcfffe0c35b914b969a26",
+  "assets": {
+    "directory": "./public",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "smartir.canata.dev", "custom_domain": true }],
+  "workers_dev": false
+}
