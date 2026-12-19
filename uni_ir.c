@@ -7,7 +7,7 @@
  *           tam kumanda olarak acilir.
  *  Tani   : calisan herhangi bir kumandanin tusuna basilir, sinyal cozulur,
  *           aile dogrudan bulunur.
- *  Marka  : setler listesinden elle secim.
+ *  Marka  : alfabetik marka listesi; markanin kodlari arasinda tarama.
  *  Kumanda: tuslari gonder, /ext/infrared/<ad>.ir olarak kaydet (Flipper'in
  *           kendi Infrared uygulamasinda acilir), komut gezgini ile ailenin
  *           veritabaninda olmayan komutlarini elle dene ve ekle.
@@ -35,11 +35,31 @@
 #include "uir_dil.h"
 
 #define DIL_YOL APP_DATA_PATH("dil")
+#define KAT_YOL APP_DATA_PATH("kategori")
+
+/* cihaz kategorileri: veritabani dosyasi, ad, ikon */
+typedef enum {
+    KatTv,
+    KatSes,
+    KatProj,
+    KatUydu,
+    KatSayisi,
+} Kat;
+static const char* const kat_dosya[KatSayisi] = {
+    APP_ASSETS_PATH("tv.uir"),
+    APP_ASSETS_PATH("ses.uir"),
+    APP_ASSETS_PATH("projeksiyon.uir"),
+    APP_ASSETS_PATH("uydu.uir"),
+};
+static const YaziId kat_ad[KatSayisi] = {Y_KAT_TV, Y_KAT_SES, Y_KAT_PROJ, Y_KAT_UYDU};
+static const Icon* kat_ikon(uint8_t k) {
+    return k == KatSes ? &I_kat_ses_14x14 : k == KatProj ? &I_kat_proj_14x14 : k == KatUydu ? &I_kat_uydu_14x14 :
+                                                                               &I_kat_tv_14x14;
+}
 uint8_t uir_dil = DilEn;
 
 #define SENTEZ_MAX 256
 
-#define DB_YOL       APP_ASSETS_PATH("tv.uir")
 #define KAYIT_DIZIN  EXT_PATH("infrared")
 #define MAX_TUS      96
 #define GECIKME_VARS 450
@@ -52,7 +72,7 @@ typedef enum {
     VMenu,
     VTara,
     VKumanda,
-    VSetler,
+    VMarka,
     VTani,
     VGezgin,
     VAd,
@@ -62,6 +82,7 @@ typedef enum {
     MenuTara,
     MenuTani,
     MenuSetler,
+    MenuKat,
     MenuDil,
 } MenuId;
 
@@ -88,6 +109,8 @@ typedef struct {
     bool bitti;
     uint16_t gecikme;
     uint8_t test;
+    char marka[24]; /* bos degilse markaya gore tarama */
+    bool tv; /* TV kategorisi: ipuclarinda "TV" yazilir */
     bool secim; /* deneme tusu secim ekrani */
     bool ham;
     char set_ad[32];
@@ -134,7 +157,7 @@ typedef struct {
     ViewDispatcher* vd;
     Menu* menu;
     Submenu* kumanda;
-    Submenu* setler;
+    View* v_marka;
     TextInput* ad_giris;
     View* v_tara;
     View* v_tani;
@@ -169,7 +192,21 @@ typedef struct {
     char kayit_ad[24];
 
     InfraredWorker* rx;
+    uint8_t kat;
+    char kat_etiket[32];
+    int16_t marka_idx; /* >=0: tarama bu markanin kodlariyla sinirli */
+    char marka_ad[24];
+    char baslik[32]; /* acik kumandanin set adi */
 } App;
+
+#define MARKA_SATIR    4
+#define MARKA_KOD_MAX  32
+
+typedef struct {
+    uint16_t toplam, pos, ust;
+    char ad[MARKA_SATIR][24];
+    uint8_t sayi[MARKA_SATIR];
+} MarkaModel;
 
 /* ---------- veritabani ---------- */
 
@@ -182,13 +219,33 @@ static bool db_oku(void* ctx, uint32_t off, void* buf, size_t len) {
     return ok;
 }
 
+static void db_kapat(App* a) {
+    uir_db_kapat(&a->db);
+    if(a->db_dosya) {
+        storage_file_close(a->db_dosya);
+        storage_file_free(a->db_dosya);
+        a->db_dosya = NULL;
+    }
+    free(a->proto_enum);
+    a->proto_enum = NULL;
+    free(a->liste);
+    a->liste = NULL;
+    a->liste_say = 0;
+}
+
+/* a->kat kategorisinin veritabanini acar; tarama listesini de ayirir */
 static bool db_ac(App* a) {
     a->db_dosya = storage_file_alloc(a->storage);
-    if(!storage_file_open(a->db_dosya, DB_YOL, FSAM_READ, FSOM_OPEN_EXISTING)) return false;
-    if(!uir_db_ac(&a->db, db_oku, a)) return false;
+    if(!storage_file_open(a->db_dosya, kat_dosya[a->kat], FSAM_READ, FSOM_OPEN_EXISTING) ||
+       !uir_db_ac(&a->db, db_oku, a)) {
+        db_kapat(a);
+        return false;
+    }
     a->proto_enum = malloc(sizeof(InfraredProtocol) * a->db.h.n_proto);
     for(uint16_t i = 0; i < a->db.h.n_proto; i++)
         a->proto_enum[i] = infrared_get_protocol_by_name(a->db.proto[i]);
+    a->liste = malloc(sizeof(uint16_t) * (a->db.h.n_fam + a->db.h.n_hamset));
+    a->liste_say = 0;
     return true;
 }
 
@@ -265,6 +322,8 @@ static void tara_model_guncelle(App* a) {
             m->gecikme = a->gecikme;
             m->test = a->test;
             m->secim = a->tara_secim;
+            m->tv = a->kat == KatTv;
+            strlcpy(m->marka, a->marka_idx >= 0 ? a->marka_ad : "", sizeof(m->marka));
             m->ham = hs != NULL;
             if(hs) {
                 strlcpy(m->set_ad, hs->ad, sizeof(m->set_ad));
@@ -272,7 +331,8 @@ static void tara_model_guncelle(App* a) {
                 m->addr = 0;
                 m->cmd = 0;
             } else if(f) {
-                strlcpy(m->set_ad, a->db.set[f->set].ad, sizeof(m->set_ad));
+                UirSet st;
+                strlcpy(m->set_ad, uir_db_set(&a->db, f->set, &st) ? st.ad : "?", sizeof(m->set_ad));
                 strlcpy(m->proto, a->db.proto[f->proto], sizeof(m->proto));
                 m->addr = f->address;
                 m->cmd = f->test_cmd[test_bit_sira(a->test)];
@@ -339,11 +399,14 @@ static bool tus_var(App* a, const char* ad) {
 
 static void kumanda_menu_kur(App* a) {
     submenu_reset(a->kumanda);
-    submenu_set_header(
-        a->kumanda,
-        a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad :
-        a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
-                             Y(Y_BILINMEYEN));
+    UirSet st;
+    strlcpy(
+        a->baslik,
+        a->hamset_idx >= 0                                        ? a->db.hamset[a->hamset_idx].ad :
+        a->set_idx >= 0 && uir_db_set(&a->db, a->set_idx, &st) ? st.ad :
+                                                                    Y(Y_BILINMEYEN),
+        sizeof(a->baslik));
+    submenu_set_header(a->kumanda, a->baslik);
     submenu_add_item(a->kumanda, Y(Y_KAYDET), MENU_KAYDET, kumanda_submenu_cb, a);
     if(a->hamset_idx < 0 || a->db.hamset[a->hamset_idx].kod)
         submenu_add_item(a->kumanda, Y(Y_GEZGIN_MENU), MENU_GEZGIN, kumanda_submenu_cb, a);
@@ -385,7 +448,9 @@ static void kumanda_ac(App* a, int16_t set_idx, int16_t gezgin_fam) {
     a->tus_say = 0;
     a->gezgin_fam = gezgin_fam;
     if(set_idx >= 0) {
-        const UirSet* s = &a->db.set[set_idx];
+        UirSet st;
+        if(!uir_db_set(&a->db, set_idx, &st)) st.fam_count = 0;
+        const UirSet* s = &st;
         if(a->gezgin_fam < 0) a->gezgin_fam = s->fam_first;
         for(uint16_t fi = s->fam_first; fi < s->fam_first + s->fam_count; fi++) {
             const UirFam* f = &a->db.fam[fi];
@@ -411,7 +476,7 @@ static void kumanda_ac(App* a, int16_t set_idx, int16_t gezgin_fam) {
 
 static void kayit_ad_oner(App* a) {
     const char* s = a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad + 2 /* "~ " */ :
-                    a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
+                    a->set_idx >= 0    ? a->baslik :
                                          Y(Y_KUMANDA);
     size_t j = 0;
     for(size_t i = 0; s[i] && s[i] != '/' && j < 15; i++) {
@@ -535,10 +600,28 @@ static void tara_ac(App* a) {
     view_dispatcher_switch_to_view(a->vd, VTara);
 }
 
-/* mtx tutulurken */
-static void tara_baslat(App* a) {
+/* mtx tutulurken; liste bos kalirsa false */
+static bool tara_baslat(App* a) {
     uint8_t bit = 1 << a->test;
     a->liste_say = 0;
+    if(a->marka_idx >= 0) {
+        UirMarka r;
+        uint16_t kod[MARKA_KOD_MAX];
+        uint16_t n = uir_db_marka(&a->db, a->marka_idx, &r) ?
+                         uir_db_marka_kodlari(&a->db, &r, kod, MARKA_KOD_MAX) :
+                         0;
+        for(uint16_t j = 0; j < n; j++) {
+            uint16_t k = kod[j];
+            bool uygun = (k & LISTE_HAM) ? a->db.hamset[k & ~LISTE_HAM].test[a->test] != 0xFFFF :
+                                           ((a->db.fam[k].test_mask & bit) && fam_gecerli(a, &a->db.fam[k]));
+            if(uygun) a->liste[a->liste_say++] = k;
+        }
+        if(!a->liste_say) return false;
+        a->gonderilen = -1;
+        a->tara_secim = false;
+        a->tara_calis = true;
+        return true;
+    }
     for(uint16_t i = 0; i < a->db.h.n_fam; i++) {
         const UirFam* f = &a->db.fam[i];
         if((f->test_mask & bit) && fam_gecerli(a, f)) a->liste[a->liste_say++] = i;
@@ -549,6 +632,7 @@ static void tara_baslat(App* a) {
     a->gonderilen = -1;
     a->tara_secim = false;
     a->tara_calis = a->liste_say > 0;
+    return a->liste_say > 0;
 }
 
 static void tara_ciz(Canvas* c, void* model) {
@@ -560,7 +644,9 @@ static void tara_ciz(Canvas* c, void* model) {
         canvas_set_font(c, FontPrimary);
         canvas_draw_str(c, 0, 10, Y(Y_DENEME));
         canvas_set_font(c, FontSecondary);
-        const char* aciklama[3] = {Y(Y_TV_KAPALI), Y(Y_TV_ACIK), Y(Y_TV_ACIK)};
+        const char* kapali = m->tv ? Y(Y_TV_KAPALI) : Y(Y_CIHAZ_KAPALI);
+        const char* acik = m->tv ? Y(Y_TV_ACIK) : Y(Y_CIHAZ_ACIK);
+        const char* aciklama[3] = {kapali, acik, acik};
         for(uint8_t i = 0; i < 3; i++) {
             uint8_t t = test_sira[i];
             int y = 14 + i * 12;
@@ -579,7 +665,7 @@ static void tara_ciz(Canvas* c, void* model) {
 
     canvas_draw_icon(c, 0, 0, test_ikon(m->test));
     canvas_set_font(c, FontPrimary);
-    canvas_draw_str(c, 14, 9, test_ad(m->test));
+    canvas_draw_str(c, 14, 9, m->marka[0] ? m->marka : test_ad(m->test));
     canvas_set_font(c, FontSecondary);
     snprintf(s, sizeof(s), "%u / %u", m->toplam ? m->pos + 1 : 0, m->toplam);
     canvas_draw_str_aligned(c, 127, 1, AlignRight, AlignTop, s);
@@ -593,7 +679,10 @@ static void tara_ciz(Canvas* c, void* model) {
     else if(m->proto[0]) {
         snprintf(s, sizeof(s), Y(Y_ADRES_KOMUT), m->proto, (unsigned long)m->addr,
                  (unsigned long)m->cmd);
-        canvas_draw_str(c, 0, 30, s);
+        FuriString* p = furi_string_alloc_set(s);
+        elements_string_fit_width(c, p, 128);
+        canvas_draw_str(c, 0, 30, furi_string_get_cstr(p));
+        furi_string_free(p);
     }
     elements_progress_bar(c, 0, 33, 128, m->toplam ? (float)(m->pos + 1) / m->toplam : 0);
 
@@ -631,7 +720,8 @@ static bool tara_giris(InputEvent* e, void* ctx) {
         while(test_sira[i] != a->test) i++;
         if(e->key == InputKeyUp && kisa) a->test = test_sira[(i + 2) % 3];
         if(e->key == InputKeyDown && kisa) a->test = test_sira[(i + 1) % 3];
-        if(e->key == InputKeyOk && kisa) tara_baslat(a);
+        if(e->key == InputKeyOk && kisa && !tara_baslat(a))
+            notification_message(a->notif, &sequence_error); /* bu markada bu tus yok */
     } else if(a->tara_calis) {
         if(e->key == InputKeyOk && kisa) {
             a->tara_calis = false;
@@ -687,7 +777,11 @@ static void tani_rx_cb(void* ctx, InfraredWorkerSignal* sig) {
             t->addr = m->address;
             t->cmd = m->command;
             t->fam = fam;
-            strlcpy(t->set_ad, fam >= 0 ? a->db.set[a->db.fam[fam].set].ad : "", sizeof(t->set_ad));
+            UirSet st;
+            strlcpy(
+                t->set_ad,
+                fam >= 0 && uir_db_set(&a->db, a->db.fam[fam].set, &st) ? st.ad : "",
+                sizeof(t->set_ad));
         },
         true);
     notification_message(a->notif, &sequence_single_vibro);
@@ -725,7 +819,10 @@ static void tani_ciz(Canvas* c, void* model) {
     }
     snprintf(s, sizeof(s), Y(Y_ADRES_KOMUT), infrared_get_protocol_name(t->proto),
              (unsigned long)t->addr, (unsigned long)t->cmd);
-    canvas_draw_str(c, 0, 25, s);
+    FuriString* p = furi_string_alloc_set(s);
+    elements_string_fit_width(c, p, 128);
+    canvas_draw_str(c, 0, 25, furi_string_get_cstr(p));
+    furi_string_free(p);
     if(t->fam >= 0) {
         canvas_set_font(c, FontPrimary);
         canvas_draw_str(c, 0, 38, Y(Y_BULUNDU));
@@ -892,34 +989,133 @@ static bool gezgin_giris(InputEvent* e, void* ctx) {
 
 /* ---------- menuler ---------- */
 
-static void setler_cb(void* ctx, uint32_t idx);
+/* ---------- marka listesi (sanal: yalniz gorunen satirlar karttan okunur) ---------- */
 
-static void setler_kur(App* a, bool dolu) {
-    submenu_reset(a->setler);
-    submenu_set_header(a->setler, Y(Y_MARKA_BASLIK));
-    if(!dolu) return;
-    for(uint16_t i = 0; i < a->db.h.n_set; i++)
-        submenu_add_item(a->setler, a->db.set[i].ad, i, setler_cb, a);
-    for(uint16_t i = 0; i < a->db.h.n_hamset; i++)
-        submenu_add_item(a->setler, a->db.hamset[i].ad, LISTE_HAM | i, setler_cb, a);
+static void marka_pencere(App* a, uint16_t pos) {
+    uint16_t n = a->db.h.n_marka;
+    with_view_model(
+        a->v_marka,
+        MarkaModel * m,
+        {
+            m->toplam = n;
+            m->pos = pos;
+            if(pos < m->ust) m->ust = pos;
+            if(pos >= m->ust + MARKA_SATIR) m->ust = pos - MARKA_SATIR + 1;
+            for(uint8_t i = 0; i < MARKA_SATIR; i++) {
+                UirMarka r;
+                if(m->ust + i < n && uir_db_marka(&a->db, m->ust + i, &r)) {
+                    strlcpy(m->ad[i], r.ad, sizeof(m->ad[i]));
+                    m->sayi[i] = r.sayi;
+                } else {
+                    m->ad[i][0] = 0;
+                }
+            }
+        },
+        true);
 }
 
-static void setler_cb(void* ctx, uint32_t idx) {
+static void marka_ac(App* a) {
+    with_view_model(a->v_marka, MarkaModel * m, { m->ust = 0; }, false);
+    marka_pencere(a, 0);
+    view_dispatcher_switch_to_view(a->vd, VMarka);
+}
+
+static void marka_ciz(Canvas* c, void* model) {
+    MarkaModel* m = model;
+    char s[8];
+    canvas_clear(c);
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 0, 10, Y(Y_MARKA_BASLIK));
+    if(!m->toplam) return;
+    /* gecerli harf: sag ustte, Sol/Sag ile atlanir */
+    uint8_t sira = m->pos - m->ust;
+    snprintf(s, sizeof(s), "<%c>", m->ad[sira][0] ? m->ad[sira][0] : '?');
+    canvas_draw_str_aligned(c, 122, 1, AlignRight, AlignTop, s);
+    canvas_set_font(c, FontSecondary);
+    for(uint8_t i = 0; i < MARKA_SATIR && m->ad[i][0]; i++) {
+        int y = 13 + i * 12;
+        if(i == sira) {
+            canvas_draw_rbox(c, 0, y, 123, 12, 2);
+            canvas_set_color(c, ColorWhite);
+        }
+        canvas_draw_str(c, 3, y + 9, m->ad[i]);
+        snprintf(s, sizeof(s), "%u", m->sayi[i]);
+        canvas_draw_str_aligned(c, 119, y + 2, AlignRight, AlignTop, s);
+        canvas_set_color(c, ColorBlack);
+    }
+    elements_scrollbar(c, m->pos, m->toplam);
+}
+
+static void marka_sec(App* a, uint16_t pos) {
+    UirMarka r;
+    uint16_t kod[MARKA_KOD_MAX];
+    uint16_t n = uir_db_marka(&a->db, pos, &r) ? uir_db_marka_kodlari(&a->db, &r, kod, MARKA_KOD_MAX) : 0;
+    if(!n) {
+        notification_message(a->notif, &sequence_error);
+        return;
+    }
+    if(n == 1) { /* tek kod: kumandayi dogrudan ac */
+        if(kod[0] & LISTE_HAM)
+            kumanda_ac_ham(a, (int16_t)(kod[0] & ~LISTE_HAM));
+        else
+            kumanda_ac(a, a->db.fam[kod[0]].set, (int16_t)kod[0]);
+        return;
+    }
+    a->marka_idx = (int16_t)pos;
+    strlcpy(a->marka_ad, r.ad, sizeof(a->marka_ad));
+    tara_ac(a);
+}
+
+static bool marka_giris(InputEvent* e, void* ctx) {
     App* a = ctx;
-    if(idx & LISTE_HAM)
-        kumanda_ac_ham(a, (int16_t)(idx & ~LISTE_HAM));
-    else
-        kumanda_ac(a, (int16_t)idx, -1);
+    bool kisa = e->type == InputTypeShort;
+    bool tekrar = kisa || e->type == InputTypeRepeat;
+    if(e->key == InputKeyBack) {
+        if(kisa) view_dispatcher_switch_to_view(a->vd, VMenu);
+        return true;
+    }
+    uint16_t n = a->db.h.n_marka, pos;
+    char harf;
+    with_view_model(a->v_marka, MarkaModel * m, {
+        pos = m->pos;
+        harf = m->ad[m->pos - m->ust][0];
+    }, false);
+    if(!n) return true;
+    if(tekrar && e->key == InputKeyUp) pos = pos ? pos - 1 : n - 1;
+    else if(tekrar && e->key == InputKeyDown) pos = pos + 1 < n ? pos + 1 : 0;
+    else if(tekrar && e->key == InputKeyRight) {
+        /* sonraki harfin ilk markasi */
+        int h = (harf >= 'a' && harf <= 'z') ? harf - 'a' : (harf >= 'A' && harf <= 'Z') ? harf - 'A' : -1;
+        for(int l = h + 1; l <= 26; l++)
+            if(a->db.h.harf[l] > pos && a->db.h.harf[l] < n) {
+                pos = a->db.h.harf[l];
+                break;
+            }
+    } else if(tekrar && e->key == InputKeyLeft) {
+        /* bulunulan harfin basi; zaten bastaysa onceki harfin basi */
+        uint16_t hedef = 0;
+        for(int l = 25; l >= 0; l--)
+            if(a->db.h.harf[l] < pos) {
+                hedef = a->db.h.harf[l];
+                break;
+            }
+        pos = hedef;
+    } else if(kisa && e->key == InputKeyOk) {
+        marka_sec(a, pos);
+        return true;
+    }
+    marka_pencere(a, pos);
+    return true;
 }
 
-static void dil_kaydet(App* a);
+static void ayar_kaydet(App* a);
 static void ana_menu_kur(App* a);
 
 static void menu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
-    setler_kur(a, idx == MenuSetler);
     switch(idx) {
     case MenuTara:
+        a->marka_idx = -1;
         tara_ac(a);
         break;
     case MenuTani:
@@ -927,32 +1123,66 @@ static void menu_cb(void* ctx, uint32_t idx) {
         break;
     case MenuDil:
         uir_dil = uir_dil == DilTr ? DilEn : DilTr;
-        dil_kaydet(a);
+        ayar_kaydet(a);
         ana_menu_kur(a);
         menu_set_selected_item(a->menu, MenuDil);
         break;
+    case MenuKat: {
+        furi_mutex_acquire(a->mtx, FuriWaitForever);
+        a->tara_calis = false;
+        db_kapat(a);
+        uint8_t onceki = a->kat;
+        a->kat = (a->kat + 1) % KatSayisi;
+        if(!db_ac(a)) { /* dosya yoksa bir sonrakine gecme, eskisine don */
+            notification_message(a->notif, &sequence_error);
+            a->kat = onceki;
+            db_ac(a);
+        }
+        a->set_idx = -1;
+        a->hamset_idx = -1;
+        a->gezgin_fam = -1;
+        a->tus_say = 0;
+        a->gonderilen = -1;
+        a->marka_idx = -1;
+        furi_mutex_release(a->mtx);
+        ayar_kaydet(a);
+        ana_menu_kur(a);
+        menu_set_selected_item(a->menu, MenuKat);
+        break;
+    }
     case MenuSetler:
-        view_dispatcher_switch_to_view(a->vd, VSetler);
+        marka_ac(a);
         break;
     }
 }
 
-static void dil_yukle(App* a) {
+static uint8_t ayar_oku(App* a, const char* yol, uint8_t ust, uint8_t vars) {
     File* f = storage_file_alloc(a->storage);
-    uint8_t d;
-    if(storage_file_open(f, DIL_YOL, FSAM_READ, FSOM_OPEN_EXISTING) &&
-       storage_file_read(f, &d, 1) == 1 && d < DilSayisi)
-        uir_dil = d;
+    uint8_t d = vars;
+    if(!storage_file_open(f, yol, FSAM_READ, FSOM_OPEN_EXISTING) || storage_file_read(f, &d, 1) != 1 ||
+       d >= ust)
+        d = vars;
+    storage_file_close(f);
+    storage_file_free(f);
+    return d;
+}
+
+static void ayar_yaz(App* a, const char* yol, uint8_t d) {
+    File* f = storage_file_alloc(a->storage);
+    if(storage_file_open(f, yol, FSAM_WRITE, FSOM_CREATE_ALWAYS)) storage_file_write(f, &d, 1);
     storage_file_close(f);
     storage_file_free(f);
 }
 
-static void dil_kaydet(App* a) {
+static void ayar_yukle(App* a) {
+    uir_dil = ayar_oku(a, DIL_YOL, DilSayisi, DilEn);
+    a->kat = ayar_oku(a, KAT_YOL, KatSayisi, KatTv);
+}
+
+static void ayar_kaydet(App* a) {
     storage_simply_mkdir(a->storage, APP_DATA_PATH(""));
-    File* f = storage_file_alloc(a->storage);
-    if(storage_file_open(f, DIL_YOL, FSAM_WRITE, FSOM_CREATE_ALWAYS)) storage_file_write(f, &uir_dil, 1);
-    storage_file_close(f);
-    storage_file_free(f);
+    ayar_yaz(a, DIL_YOL, uir_dil);
+    ayar_yaz(a, KAT_YOL, a->kat);
 }
 
 static void ana_menu_kur(App* a) {
@@ -960,6 +1190,8 @@ static void ana_menu_kur(App* a) {
     menu_add_item(a->menu, Y(Y_TARA), &I_tara_14x14, MenuTara, menu_cb, a);
     menu_add_item(a->menu, Y(Y_TANI_MENU), &I_tani_14x14, MenuTani, menu_cb, a);
     menu_add_item(a->menu, Y(Y_MARKA), &I_liste_14x14, MenuSetler, menu_cb, a);
+    snprintf(a->kat_etiket, sizeof(a->kat_etiket), Y(Y_KAT_FMT), Y(kat_ad[a->kat]));
+    menu_add_item(a->menu, a->kat_etiket, kat_ikon(a->kat), MenuKat, menu_cb, a);
     menu_add_item(a->menu, Y(Y_DIL), &I_dil_14x14, MenuDil, menu_cb, a);
 }
 
@@ -1002,15 +1234,16 @@ int32_t uni_ir_app(void* p) {
     a->set_idx = -1;
     a->hamset_idx = -1;
     a->gezgin_fam = -1;
+    a->marka_idx = -1;
     a->db_mtx = furi_mutex_alloc(FuriMutexTypeNormal);
     a->storage = furi_record_open(RECORD_STORAGE);
     a->notif = furi_record_open(RECORD_NOTIFICATION);
     a->gui = furi_record_open(RECORD_GUI);
 
-    if(!db_ac(a)) {
+    ayar_yukle(a);
+    if(!db_ac(a) && (a->kat = KatTv, !db_ac(a))) {
         notification_message(a->notif, &sequence_error);
-        FURI_LOG_E("UniIR", "veritabani acilamadi: %s", DB_YOL);
-        storage_file_free(a->db_dosya);
+        FURI_LOG_E("UniIR", "veritabani acilamadi: %s", kat_dosya[a->kat]);
         furi_mutex_free(a->db_mtx);
         furi_record_close(RECORD_GUI);
         furi_record_close(RECORD_NOTIFICATION);
@@ -1018,7 +1251,6 @@ int32_t uni_ir_app(void* p) {
         free(a);
         return 1;
     }
-    a->liste = malloc(sizeof(uint16_t) * (a->db.h.n_fam + a->db.h.n_hamset));
     a->mtx = furi_mutex_alloc(FuriMutexTypeNormal);
     a->tx_q = furi_message_queue_alloc(8, sizeof(TxIs));
 
@@ -1027,15 +1259,13 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_set_navigation_event_callback(a->vd, gezinti_cb);
     view_dispatcher_attach_to_gui(a->vd, a->gui, ViewDispatcherTypeFullscreen);
 
-    dil_yukle(a);
     a->menu = menu_alloc();
     ana_menu_kur(a);
     view_set_previous_callback(menu_get_view(a->menu), onceki_yok);
     view_dispatcher_add_view(a->vd, VMenu, menu_get_view(a->menu));
 
-    a->setler = submenu_alloc(); /* ogeleri acilinca kurulur (bellek) */
-    view_set_previous_callback(submenu_get_view(a->setler), onceki_menu);
-    view_dispatcher_add_view(a->vd, VSetler, submenu_get_view(a->setler));
+    a->v_marka = ozel_view(a, marka_ciz, marka_giris, sizeof(MarkaModel));
+    view_dispatcher_add_view(a->vd, VMarka, a->v_marka);
 
     a->kumanda = submenu_alloc();
     view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
@@ -1071,14 +1301,14 @@ int32_t uni_ir_app(void* p) {
     while(furi_message_queue_get(a->tx_q, &kalan, 0) == FuriStatusOk) free(kalan.sure);
 
     view_dispatcher_remove_view(a->vd, VMenu);
-    view_dispatcher_remove_view(a->vd, VSetler);
+    view_dispatcher_remove_view(a->vd, VMarka);
     view_dispatcher_remove_view(a->vd, VKumanda);
     view_dispatcher_remove_view(a->vd, VAd);
     view_dispatcher_remove_view(a->vd, VTara);
     view_dispatcher_remove_view(a->vd, VTani);
     view_dispatcher_remove_view(a->vd, VGezgin);
     menu_free(a->menu);
-    submenu_free(a->setler);
+    view_free(a->v_marka);
     submenu_free(a->kumanda);
     text_input_free(a->ad_giris);
     view_free(a->v_tara);
@@ -1086,11 +1316,7 @@ int32_t uni_ir_app(void* p) {
     view_free(a->v_gezgin);
     view_dispatcher_free(a->vd);
 
-    uir_db_kapat(&a->db);
-    storage_file_close(a->db_dosya);
-    storage_file_free(a->db_dosya);
-    free(a->proto_enum);
-    free(a->liste);
+    db_kapat(a);
     furi_message_queue_free(a->tx_q);
     furi_mutex_free(a->mtx);
     furi_mutex_free(a->db_mtx);

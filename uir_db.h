@@ -22,7 +22,18 @@ typedef struct __attribute__((packed)) {
     uint32_t n_cmd, off_proto, off_name, off_set, off_fam, off_cmd;
     uint16_t n_hamset, pad;
     uint32_t n_ham, off_hamset, off_ham, off_veri;
+    /* v4: marka indeksi */
+    uint16_t n_marka, n_mkod;
+    uint32_t off_marka, off_mkod;
+    uint16_t harf[27]; /* harf[i]: 'A'+i ile baslayan ilk marka; harf[26] = n_marka */
+    uint16_t pad2;
 } UirHeader;
+
+/* alfabetik marka kaydi; kodlari mkod[ilk .. ilk+sayi) (aile indeksi ya da 0x8000|ham set) */
+typedef struct __attribute__((packed)) {
+    char ad[24];
+    uint16_t ilk, sayi, dosya, pad;
+} UirMarka;
 
 /* Flipper cozuculerinin cozemedigi ham sinyallerden, kaynak dosya basina set */
 typedef struct __attribute__((packed)) {
@@ -64,7 +75,8 @@ typedef struct __attribute__((packed)) {
     uint16_t pad;
 } UirCmd;
 
-_Static_assert(sizeof(UirHeader) == 60, "UirHeader");
+_Static_assert(sizeof(UirHeader) == 128, "UirHeader");
+_Static_assert(sizeof(UirMarka) == 32, "UirMarka");
 _Static_assert(sizeof(UirHamSet) == 48, "UirHamSet");
 _Static_assert(sizeof(UirHam) == 16, "UirHam");
 _Static_assert(sizeof(UirSet) == 40, "UirSet");
@@ -80,13 +92,12 @@ typedef struct {
     UirHeader h;
     char (*proto)[UIR_PROTO_LEN];
     char (*ad)[UIR_NAME_LEN];
-    UirSet* set;
     UirFam* fam;
     UirHamSet* hamset;
 } UirDb;
 
-/* Basliği, protokol/ad tablolarini, setleri ve aileleri bellege alir.
- * Komutlar diskte kalir (uir_db_komutlar ile okunur). */
+/* Basligi, protokol/ad tablolarini, aileleri ve ham setleri bellege alir.
+ * Setler, komutlar, ham sinyaller ve markalar diskte kalir (gerektikce okunur). */
 bool uir_db_ac(UirDb* db, UirOku oku, void* ctx);
 void uir_db_kapat(UirDb* db);
 
@@ -97,6 +108,11 @@ uint16_t uir_db_komutlar(const UirDb* db, const UirFam* f, UirCmd* out, uint16_t
 int uir_db_aile_bul(const UirDb* db, const char* proto, uint32_t address);
 
 const char* uir_db_ad(const UirDb* db, uint8_t ad);
+
+bool uir_db_set(const UirDb* db, uint16_t idx, UirSet* out);
+bool uir_db_marka(const UirDb* db, uint16_t idx, UirMarka* out);
+/* markanin kodlarini out'a okur (en fazla max); okunan sayi */
+uint16_t uir_db_marka_kodlari(const UirDb* db, const UirMarka* m, uint16_t* out, uint16_t max);
 
 bool uir_db_ham(const UirDb* db, uint16_t idx, UirHam* out);
 /* hamin surelerini (mikrosaniye) out'a okur; out en az h->n eleman */

@@ -25,6 +25,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ortak import FLIPPER_AD, KANON, kanonik, oku_tum  # noqa: E402
 
 HDR = struct.Struct("<4sHHHHHHIIIIIIHHIIII")  # 60 bayt (v2)
+HDR2 = struct.Struct("<HHII27HH")  # 68 bayt (v4): n_marka, n_mkod, off_marka, off_mkod, harf[27], pad
+MARKA = struct.Struct("<24sHHHH")  # 32: ad, kod_ilk, kod_sayi, dosya, pad
+MKOD = struct.Struct("<H")  # aile indeksi ya da 0x8000|ham set indeksi
+MARKA_KOD_MAX = 24
+MARKA_DEGIL = re.compile(r"^(tv|ek|unknown|brandunknown|unknownbrand|generic|universal.*|remote.*|hotels?|"
+                         r"misc.*|other|various|noname|audio|projectors?|tvs?|soundbars?|speakers?|"
+                         r"cable.?boxes|dvb.?t|tv.?tuner|streaming.?devices|cd.?players)$", re.I)
 RSET = struct.Struct("<32sHHHHHHBBH")  # 48: ad, raw_first, raw_count, test[3], tara, kod, pad, adres
 RAW = struct.Struct("<IHBBIf")  # 16: veri ofseti, sure sayisi, ad, pad, frekans, duty
 SET = struct.Struct("<32sHBBHH")  # 40
@@ -41,7 +48,7 @@ TURKIYE = [  # önce denenecek aileler (Vestel, Arçelik/Grundig, Samsung, LG ..
     ("RC5", 0x01), ("RC5", 0x00), ("RC5", 0x03), ("NECext", 0x7F00), ("NECext", 0x0000),
     ("Samsung32", 0x07), ("NEC", 0x04), ("NECext", 0x7D02), ("NEC", 0x40), ("RC6", 0x00),
 ]
-GURULTU = re.compile(r"^(tv|ek|unknown|generic|universal.*|remote.*|tv[-_ ].*)$", re.I)
+GURULTU = re.compile(r"^(tv|ek|unknown|generic|universal.*|remote.*|tv[-_ ].*|audio|projectors?|brandunknown)$", re.I)
 AD_SIRA = list(KANON.keys())
 AD_SIRA = [a for a in AD_SIRA if a in FLIPPER_AD]
 
@@ -64,11 +71,9 @@ def hex_u32(s):
 
 def marka(rel):
     p = rel.split(os.sep)
-    if p[0] == "TVs" and len(p) > 2:
-        m = p[1]
-    elif p[0] == "_Converted_" and len(p) > 3:
+    if p[0] == "_Converted_" and len(p) > 3:
         m = p[3]
-    elif p[0] == "Universal_TV_Remotes" and len(p) > 2:
+    elif p[0] not in ("_Converted_", "ek") and len(p) > 2:  # <Kategori>/<Marka>/...
         m = p[1]
     else:
         m = os.path.splitext(p[-1])[0]
@@ -77,9 +82,16 @@ def marka(rel):
 
 
 def main():
-    kok = sys.argv[1]
-    dosyalar = oku_tum(kok)
-    for ek in sys.argv[2:]:  # Flipper'ın kendi tv.ir'si gibi ek dosyalar
+    kategori = "tv"
+    argv = sys.argv[1:]
+    if argv and argv[0].startswith("--kategori="):
+        kategori = argv.pop(0).split("=", 1)[1]
+    kok = argv[0]
+    dosyalar = oku_tum(kok, kategori)
+    global TURKIYE
+    if kategori != "tv":
+        TURKIYE = []  # Turkiye onceligi yalniz TV aileleri icin
+    for ek in argv[1:]:  # Flipper'ın kendi tv.ir / audio.ir / projectors.ir dosyaları
         from ortak import _parse
         dosyalar["ek/" + os.path.basename(ek)] = _parse(ek)
 
@@ -161,15 +173,16 @@ def main():
             cs.sort(key=lambda x: (x[1] is None, ad_idx.get(x[1], 999), x[0]))
             test = {t: en_iyi[t][0] for t in TEST if t in en_iyi}
             mask = sum(1 << i for i, t in enumerate(TEST) if t in test)
-            aileler.append(dict(proto=protos.index(a[0]), proto_ad=a[0], mask=mask, set=si, addr=a[1],
+            aileler.append(dict(anahtar=a, proto=protos.index(a[0]), proto_ad=a[0], mask=mask, set=si, addr=a[1],
                                 cmd_first=len(komutlar), cmd_count=len(cs), files=len(aile_dosya[a]),
                                 test=[test.get(t, 0) for t in TEST]))
             for cmd, isim, v in cs:
                 komutlar.append(dict(cmd=cmd, ad=ad_idx[isim] if isim else 0xFF, oy=min(v, 255)))
 
     hamsetler, hamlar, ham_veri = ham_setleri(dosyalar, ad_idx)
+    markalar, mkod, harf = marka_indeksi(aileler, aile_dosya, hamsetler)
 
-    off_proto = HDR.size
+    off_proto = HDR.size + HDR2.size
     off_name = off_proto + PROTO_LEN * len(protos)
     off_set = off_name + NAME_LEN * len(AD_SIRA)
     off_fam = off_set + SET.size * len(setler)
@@ -177,9 +190,12 @@ def main():
     off_rset = off_cmd + CMD.size * len(komutlar)
     off_raw = off_rset + RSET.size * len(hamsetler)
     off_veri = off_raw + RAW.size * len(hamlar)
-    out = bytearray(HDR.pack(b"UIR1", 3, len(protos), len(AD_SIRA), len(setler), len(aileler), 0,
+    off_marka = off_veri + len(ham_veri)
+    off_mkod = off_marka + MARKA.size * len(markalar)
+    out = bytearray(HDR.pack(b"UIR1", 4, len(protos), len(AD_SIRA), len(setler), len(aileler), 0,
                              len(komutlar), off_proto, off_name, off_set, off_fam, off_cmd,
                              len(hamsetler), 0, len(hamlar), off_rset, off_raw, off_veri))
+    out += HDR2.pack(len(markalar), len(mkod), off_marka, off_mkod, *harf, 0)
     for p in protos:
         out += p.encode()[:PROTO_LEN - 1].ljust(PROTO_LEN, b"\0")
     for a in AD_SIRA:
@@ -197,13 +213,18 @@ def main():
     for h in hamlar:
         out += RAW.pack(off_veri + h["off"], h["n"], h["ad"], h["komut"], h["frek"], h["duty"])
     out += ham_veri
+    for m in markalar:
+        out += MARKA.pack(m["ad"].encode()[:23].ljust(24, b"\0"), m["ilk"], m["sayi"], m["dosya"], 0)
+    for k in mkod:
+        out += MKOD.pack(k)
 
-    hedef = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "files", "tv.uir")
+    hedef = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "files", f"{kategori}.uir")
     open(hedef, "wb").write(out)
     dogrula(hedef, protos, setler, aileler, komutlar)
     dogrula_ham(hedef, hamsetler, hamlar)
+    dogrula_marka(hedef, markalar, mkod, len(aileler), len(hamsetler))
 
-    print(f"tv.uir: {len(out)} bayt, set {len(setler)}, aile {len(aileler)}, komut {len(komutlar)}, "
+    print(f"{kategori}.uir: {len(out)} bayt, set {len(setler)}, aile {len(aileler)}, komut {len(komutlar)}, "
           f"testli aile {sum(1 for f in aileler if f['mask'])}, ham set {len(hamsetler)}, ham sinyal {len(hamlar)}, "
           f"taranacak ham (power/mute/vol+): {[sum(1 for r in hamsetler if r['tara'] >> i & 1) for i in range(3)]}")
     for s in setler[:15]:
@@ -275,9 +296,10 @@ def ham_setleri(dosyalar, ad_idx):
         kod, adres = 0, 0
         if anahtar[0] == "aile" and g["ham_aile"][0] in KOD_ID and isinstance(g["ham_aile"][1], int):
             kod, adres = KOD_ID[g["ham_aile"][0]], g["ham_aile"][1]
-        adaylar.append((tr, anahtar[0] != "aile", -len(g["dosya"]), ad, re.sub(r"[^\x20-\x7e]", "", ad), tuslar, kod, adres))
+        adaylar.append((tr, anahtar[0] != "aile", -len(g["dosya"]), ad, re.sub(r"[^\x20-\x7e]", "", ad), tuslar, kod, adres,
+                        frozenset(g["dosya"])))
     adaylar.sort(key=lambda x: x[:4])
-    for *_, ad, tuslar, kod, adres in adaylar:
+    for *_, ad, tuslar, kod, adres, dosyalar_ in adaylar:
         tara = 0
         for i, t in enumerate(TEST):
             if t in tuslar:
@@ -292,8 +314,78 @@ def ham_setleri(dosyalar, ad_idx):
             hamlar.append(dict(off=len(veri), n=len(t), ad=ad_idx[k], frek=frek, duty=duty, komut=komut))
             veri += struct.pack(f"<{len(t)}H", *(min(x, 65535) for x in t))
         test = [first + sira.index(t) if t in tuslar else 0xFFFF for t in TEST]
-        setler.append(dict(ad=("~ " + ad)[:AD_MAX], first=first, count=len(sira), test=test, tara=tara, kod=kod, adres=adres))
+        setler.append(dict(ad=("~ " + ad)[:AD_MAX], first=first, count=len(sira), test=test, tara=tara, kod=kod, adres=adres,
+                           dosyalar=dosyalar_))
     return setler, hamlar, veri
+
+
+def marka_anahtar(m):
+    return re.sub(r"[^a-z0-9]", "", m.lower())
+
+
+def marka_indeksi(aileler, aile_dosya, hamsetler):
+    """Marka -> o markanin dosyalarinda gecen aileler ve ham setler (en cok dosyada gecen once).
+    Ayni markanin farkli yazimlari (SHARP/Sharp) birlesir; marka olmayan adlar atilir."""
+    dosya_marka = {}
+    yazim = collections.defaultdict(collections.Counter)
+    tum_dosyalar = set().union(*(aile_dosya.values())) if aile_dosya else set()
+    for r in hamsetler:
+        tum_dosyalar |= r["dosyalar"]
+    for rel in tum_dosyalar:
+        m = marka(rel)
+        if not m or MARKA_DEGIL.search(m) or GURULTU.search(m) or not re.search(r"[A-Za-z]", m):
+            continue
+        k = marka_anahtar(m)
+        if len(k) < 2:
+            continue
+        dosya_marka[rel] = k
+        yazim[k][m] += 1
+    kodlar = collections.defaultdict(collections.Counter)  # marka -> {kod: dosya sayisi}
+    dosya_say = collections.Counter(dosya_marka.values())
+    for i, f in enumerate(aileler):
+        for rel in aile_dosya[f["anahtar"]]:
+            if rel in dosya_marka:
+                kodlar[dosya_marka[rel]][i] += 1
+    for j, r in enumerate(hamsetler):
+        for rel in r["dosyalar"]:
+            if rel in dosya_marka:
+                kodlar[dosya_marka[rel]][0x8000 | j] += 1
+
+    def gorunen(k):
+        adaylar = yazim[k].most_common()
+        karisik = [m for m, _ in adaylar if not m.isupper() and not m.islower()]
+        m = karisik[0] if karisik else adaylar[0][0]
+        return m[:1].upper() + m[1:].lower() if m.isupper() and len(m) > 3 else m[:1].upper() + m[1:]
+
+    sirali = sorted((k for k in kodlar), key=lambda k: gorunen(k).casefold())
+    markalar, mkod = [], []
+    for k in sirali:
+        sira = [kod for kod, _ in sorted(kodlar[k].items(), key=lambda x: (-x[1], x[0]))][:MARKA_KOD_MAX]
+        markalar.append(dict(ad=gorunen(k)[:23], ilk=len(mkod), sayi=len(sira), dosya=dosya_say[k]))
+        mkod += sira
+    harf = []
+    for i in range(26):
+        c = chr(ord("A") + i)
+        harf.append(next((j for j, m in enumerate(markalar) if m["ad"][:1].upper() >= c), len(markalar)))
+    harf.append(len(markalar))
+    print(f"marka: {len(markalar)}, en cok kod: {max((m['sayi'] for m in markalar), default=0)}", file=sys.stderr)
+    return markalar, mkod, harf
+
+
+def dogrula_marka(yol, markalar, mkod, n_fam, n_hamset):
+    b = open(yol, "rb").read()
+    n_m, n_k, o_m, o_k, *harf = HDR2.unpack_from(b, HDR.size)
+    assert (n_m, n_k) == (len(markalar), len(mkod))
+    assert o_k + n_k * MKOD.size == len(b)
+    onceki = ""
+    for i, m in enumerate(markalar):
+        ad, ilk, sayi, dosya, _ = MARKA.unpack_from(b, o_m + i * MARKA.size)
+        ad = ad.rstrip(b"\0").decode()
+        assert ad == m["ad"] and ilk + sayi <= n_k and ad.casefold() >= onceki.casefold()
+        onceki = ad
+        for j in range(sayi):
+            k = MKOD.unpack_from(b, o_k + (ilk + j) * 2)[0]
+            assert (k & 0x7FFF) < (n_hamset if k & 0x8000 else n_fam)
 
 
 def dogrula_ham(yol, hamsetler, hamlar):
@@ -310,17 +402,18 @@ def dogrula_ham(yol, hamsetler, hamlar):
         assert n == hh["n"] and ad == hh["ad"] and frek == hh["frek"]
         assert off + 2 * n <= len(b)
         son = max(son, off + 2 * n)
-    assert son == len(b)
+    assert son == HDR2.unpack_from(b, HDR.size)[2]  # ham veriden hemen sonra marka tablosu
 
 
 def dogrula(yol, protos, setler, aileler, komutlar):
     """Üretilen dosyayı geri okuyup bellektekiyle karşılaştırır (C okuyucusunun aynası)."""
     b = open(yol, "rb").read()
     h = HDR.unpack_from(b, 0)
-    assert h[0] == b"UIR1" and h[1] == 3
+    assert h[0] == b"UIR1" and h[1] == 4
     n_proto, n_name, n_set, n_fam, _, n_cmd, o_p, o_n, o_s, o_f, o_c = h[2:13]
     assert (n_proto, n_set, n_fam, n_cmd) == (len(protos), len(setler), len(aileler), len(komutlar))
     assert o_c + n_cmd * CMD.size == h[16]
+    assert o_p == HDR.size + HDR2.size
     for i, p in enumerate(protos):
         assert b[o_p + i * PROTO_LEN:o_p + (i + 1) * PROTO_LEN].rstrip(b"\0").decode() == p
     for i, f in enumerate(aileler):

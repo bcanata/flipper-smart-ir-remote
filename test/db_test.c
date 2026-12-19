@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <strings.h>
+#include <ctype.h>
 #include "uir_db.h"
 static bool oku(void* ctx, uint32_t off, void* buf, size_t len) {
     FILE* f = ctx; return fseek(f, off, SEEK_SET) == 0 && fread(buf, 1, len, f) == len;
@@ -23,7 +25,24 @@ int main(int argc, char** argv) {
         }
     }
     int lg = uir_db_aile_bul(&db, "NEC", 0x04), ves = uir_db_aile_bul(&db, "RC5", 0x01);
-    printf("testli %d, LG aile %d (%s), Vestel aile %d (%s)\n", testli, lg, db.set[db.fam[lg].set].ad, ves, db.set[db.fam[ves].set].ad);
+    UirSet s1, s2; uir_db_set(&db, db.fam[lg < 0 ? 0 : lg].set, &s1); uir_db_set(&db, db.fam[ves < 0 ? 0 : ves].set, &s2);
+    printf("testli %d, LG aile %d (%s), Vestel aile %d (%s)\n", testli, lg, s1.ad, ves, s2.ad);
+    /* marka indeksi: alfabetik, kodlar gecerli, harf tablosu tutarli */
+    char onceki[24] = "";
+    for(int i = 0; i < db.h.n_marka; i++) {
+        UirMarka m; uint16_t k[64];
+        if(!uir_db_marka(&db, i, &m)) { hata++; continue; }
+        if(strcasecmp(m.ad, onceki) < 0) { printf("sira bozuk %s < %s\n", m.ad, onceki); hata++; }
+        strcpy(onceki, m.ad);
+        uint16_t n = uir_db_marka_kodlari(&db, &m, k, 64);
+        if(n != m.sayi) hata++;
+        for(int j = 0; j < n; j++) if((k[j] & 0x8000) ? (k[j] & 0x7FFF) >= db.h.n_hamset : k[j] >= db.h.n_fam) hata++;
+    }
+    for(int c = 0; c < 26; c++) {
+        int h = db.h.harf[c];
+        if(h < db.h.n_marka) { UirMarka m; uir_db_marka(&db, h, &m); if(toupper((unsigned char)m.ad[0]) < 'A' + c) hata++; }
+    }
+    printf("marka %u, marka kodu %u\n", db.h.n_marka, db.h.n_mkod);
     uint16_t n = uir_db_komutlar(&db, &db.fam[ves], c, 512);
     for(int j = 0; j < n && j < 12; j++) printf("  %02X %s\n", c[j].command, c[j].ad == UIR_AD_YOK ? "?" : uir_db_ad(&db, c[j].ad));
     int ham_hata = 0, tara = 0;

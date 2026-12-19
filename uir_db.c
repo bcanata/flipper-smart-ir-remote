@@ -18,19 +18,17 @@ bool uir_db_ac(UirDb* db, UirOku oku, void* ctx) {
     db->oku = oku;
     db->ctx = ctx;
     if(!oku(ctx, 0, &db->h, sizeof(db->h))) return false;
-    if(memcmp(db->h.magic, "UIR1", 4) != 0 || db->h.version != 3) return false;
+    if(memcmp(db->h.magic, "UIR1", 4) != 0 || db->h.version != 4) return false;
     db->proto = oku_tablo(db, db->h.off_proto, (size_t)db->h.n_proto * UIR_PROTO_LEN);
     db->ad = oku_tablo(db, db->h.off_name, (size_t)db->h.n_name * UIR_NAME_LEN);
-    db->set = oku_tablo(db, db->h.off_set, (size_t)db->h.n_set * sizeof(UirSet));
     db->fam = oku_tablo(db, db->h.off_fam, (size_t)db->h.n_fam * sizeof(UirFam));
     db->hamset = oku_tablo(db, db->h.off_hamset, (size_t)db->h.n_hamset * sizeof(UirHamSet));
-    if(!db->proto || !db->ad || !db->set || !db->fam || (db->h.n_hamset && !db->hamset)) {
+    if(!db->proto || !db->ad || !db->fam || (db->h.n_hamset && !db->hamset)) {
         uir_db_kapat(db);
         return false;
     }
     for(uint16_t i = 0; i < db->h.n_proto; i++) db->proto[i][UIR_PROTO_LEN - 1] = 0;
     for(uint16_t i = 0; i < db->h.n_name; i++) db->ad[i][UIR_NAME_LEN - 1] = 0;
-    for(uint16_t i = 0; i < db->h.n_set; i++) db->set[i].ad[31] = 0;
     for(uint16_t i = 0; i < db->h.n_hamset; i++) db->hamset[i].ad[31] = 0;
     return true;
 }
@@ -38,13 +36,11 @@ bool uir_db_ac(UirDb* db, UirOku oku, void* ctx) {
 void uir_db_kapat(UirDb* db) {
     free(db->proto);
     free(db->ad);
-    free(db->set);
     free(db->fam);
     free(db->hamset);
     db->hamset = NULL;
     db->proto = NULL;
     db->ad = NULL;
-    db->set = NULL;
     db->fam = NULL;
 }
 
@@ -80,4 +76,26 @@ bool uir_db_ham_sureler(const UirDb* db, const UirHam* h, uint32_t* out) {
     if(!db->oku(db->ctx, h->veri_off, u, h->n * sizeof(uint16_t))) return false;
     for(int i = h->n - 1; i >= 0; i--) out[i] = u[i];
     return true;
+}
+
+bool uir_db_set(const UirDb* db, uint16_t idx, UirSet* out) {
+    if(idx >= db->h.n_set ||
+       !db->oku(db->ctx, db->h.off_set + idx * (uint32_t)sizeof(UirSet), out, sizeof(UirSet)))
+        return false;
+    out->ad[31] = 0;
+    return true;
+}
+
+bool uir_db_marka(const UirDb* db, uint16_t idx, UirMarka* out) {
+    if(idx >= db->h.n_marka ||
+       !db->oku(db->ctx, db->h.off_marka + idx * (uint32_t)sizeof(UirMarka), out, sizeof(UirMarka)))
+        return false;
+    out->ad[23] = 0;
+    return true;
+}
+
+uint16_t uir_db_marka_kodlari(const UirDb* db, const UirMarka* m, uint16_t* out, uint16_t max) {
+    uint16_t n = m->sayi < max ? m->sayi : max;
+    if(m->ilk + n > db->h.n_mkod) return 0;
+    return db->oku(db->ctx, db->h.off_mkod + m->ilk * 2u, out, n * 2u) ? n : 0;
 }

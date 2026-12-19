@@ -54,6 +54,14 @@ typedef enum {
     Y_TEST_POWER,
     Y_TEST_MUTE,
     Y_TEST_SES,
+    Y_KAT_FMT,
+    Y_KAT_TV,
+    Y_KAT_SES,
+    Y_KAT_PROJ,
+    Y_KAT_UYDU,
+    Y_CIHAZ_KAPALI,
+    Y_CIHAZ_ACIK,
+    Y_DB_HATA,
     Y_SAYISI,
 } YaziId;
 
@@ -97,10 +105,18 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_GEZGIN_IPUCU] = "^ v: +-1   hold OK: add",
     [Y_GONDER] = "Send",
     [Y_OZEL] = "Custom_%02lX",
-    [Y_MARKA_BASLIK] = "Brand / code set",
+    [Y_MARKA_BASLIK] = "Brands",
     [Y_TEST_POWER] = "Power",
     [Y_TEST_MUTE] = "Mute",
     [Y_TEST_SES] = "Vol+",
+    [Y_KAT_FMT] = "Device: %s",
+    [Y_KAT_TV] = "TV",
+    [Y_KAT_SES] = "Audio",
+    [Y_KAT_PROJ] = "Projector",
+    [Y_KAT_UYDU] = "Set-top box",
+    [Y_CIHAZ_KAPALI] = "device off",
+    [Y_CIHAZ_ACIK] = "device on",
+    [Y_DB_HATA] = "Database not found",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -143,10 +159,18 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_GEZGIN_IPUCU] = "^ v: +-1   OK uzun: ekle",
     [Y_GONDER] = "Gonder",
     [Y_OZEL] = "Ozel_%02lX",
-    [Y_MARKA_BASLIK] = "Marka / kod seti",
+    [Y_MARKA_BASLIK] = "Markalar",
     [Y_TEST_POWER] = "Power",
     [Y_TEST_MUTE] = "Mute",
     [Y_TEST_SES] = "Ses+",
+    [Y_KAT_FMT] = "Cihaz: %s",
+    [Y_KAT_TV] = "TV",
+    [Y_KAT_SES] = "Ses sistemi",
+    [Y_KAT_PROJ] = "Projeksiyon",
+    [Y_KAT_UYDU] = "Uydu/Kablo",
+    [Y_CIHAZ_KAPALI] = "cihaz kapali",
+    [Y_CIHAZ_ACIK] = "cihaz acik",
+    [Y_DB_HATA] = "Veritabani yok",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */

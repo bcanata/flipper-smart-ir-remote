@@ -50,6 +50,8 @@ def iki_kume(v):
         lo, hi = statistics.mean(a), statistics.mean(b)
     a = [x for x in v if x < (lo + hi) / 2]
     b = [x for x in v if x >= (lo + hi) / 2]
+    if lo <= 0 or hi <= 0:
+        return (statistics.mean(v), None, False)
     sik = max(statistics.pstdev(a) / lo if len(a) > 1 else 0, statistics.pstdev(b) / hi if len(b) > 1 else 0)
     return (lo, hi, sik < 0.2 and hi > lo * 1.6)
 

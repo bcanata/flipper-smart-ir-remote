@@ -68,27 +68,46 @@ def _parse(path):
         if d.get("type") == "parsed" and d.get("protocol") and d.get("address") and d.get("command"):
             d["address"] = d["address"].upper()
             d["command"] = d["command"].upper()
-            out.append(d)
+            if HEX4.match(d["address"]) and HEX4.match(d["command"]):  # bozuk kayitlari atla
+                out.append(d)
         elif d.get("type") == "raw" and d.get("data"):
             out.append(d)
     return out
 
 
+HEX4 = re.compile(r"^[0-9A-F]{2}( [0-9A-F]{2}){3}$")
 TV_YOL = re.compile(r"(^|[/_\- ])(tv|television|lcd|led|plasma)([/_\-. ]|$)", re.I)
 DISLA = re.compile(r"strip|bulb|lamp|light|projector|beamer|fan|ac[_/ ]|air", re.I)
 
 
-def oku_tum(kok):
-    """TVs/ + _Converted_ içindeki TV dosyaları + Universal_TV_Remotes."""
+# kategori: (IRDB klasörleri, _Converted_ yol deseni, dışlama deseni)
+KATEGORI = {
+    "tv": (("TVs", "Universal_TV_Remotes"), TV_YOL, DISLA),
+    "ses": (("SoundBars", "Audio_and_Video_Receivers", "Speakers", "CD_Players"),
+            re.compile(r"(^|[/_\- ])(audio|amp|amplifier|receiver|avr|soundbar|speaker|hifi|hi-fi|cd|stereo)([/_\-. ]|$)", re.I),
+            re.compile(r"strip|bulb|lamp|light|projector|beamer|fan|ac[_/ ]|air|dvd|vcr|tv|sat|cable|car", re.I)),
+    "projeksiyon": (("Projectors",),
+                    re.compile(r"(^|[/_\- ])(projector|projektor|beamer|lcd[-_ ]?projector)([/_\-. ]|$)", re.I),
+                    re.compile(r"strip|bulb|lamp|light|fan|ac[_/ ]|air", re.I)),
+    "uydu": (("Cable_Boxes", "DVB-T", "TV_Tuner", "Streaming_Devices"),
+             re.compile(r"(^|[/_\- ])(sat|satellite|dvb|dvb-t|dvbt|dvb-s|cable|stb|set[-_ ]?top|receiver[-_ ]sat)([/_\-. ]|$)", re.I),
+             re.compile(r"strip|bulb|lamp|light|projector|fan|ac[_/ ]|air|audio|amp", re.I)),
+}
+
+
+def oku_tum(kok, kategori="tv"):
+    """Kategorinin IRDB klasörleri + _Converted_ içindeki eşleşen dosyalar."""
+    klasorler, yol_deseni, disla = KATEGORI[kategori]
     secili = []
-    for alt in ("TVs", "Universal_TV_Remotes"):
+    for alt in klasorler:
         for dp, _, fs in os.walk(os.path.join(kok, alt)):
             secili += [os.path.join(dp, f) for f in fs if f.endswith(".ir")]
     for dp, _, fs in os.walk(os.path.join(kok, "_Converted_")):
         for f in fs:
             p = os.path.join(dp, f)
             rel = os.path.relpath(p, kok)
-            if f.endswith(".ir") and TV_YOL.search(rel) and not DISLA.search(rel):
+            if f.endswith(".ir") and yol_deseni.search(rel) and not disla.search(rel):
                 secili.append(p)
-    secili = [p for p in secili if not DISLA.search(os.path.relpath(p, kok))]
+    if kategori == "tv":  # eski davranis: TV klasorlerinde de disla (tv.uir ayni kalsin)
+        secili = [p for p in secili if not disla.search(os.path.relpath(p, kok))]
     return {os.path.relpath(p, kok): _parse(p) for p in sorted(secili)}

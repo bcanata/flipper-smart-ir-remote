@@ -2,9 +2,10 @@
 
 [![Build](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml/badge.svg)](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml)
 
-A universal TV remote for Flipper Zero that works on **code families** (protocol + address)
-instead of blindly firing a list of Power codes. Once one code hits, it opens **every button**
-of that TV's remote and saves it as a normal `.ir` file you can use in the stock Infrared app.
+A universal IR remote for Flipper Zero — **TV, audio, projector and set-top box** — that works on
+**code families** (protocol + address) instead of blindly firing a list of Power codes. Once one
+code hits, it opens **every button** of that device's remote and saves it as a normal `.ir` file you
+can use in the stock Infrared app.
 
 *Türkçe açıklama aşağıda.*
 
@@ -16,6 +17,10 @@ of that TV's remote and saves it as a normal `.ir` file you can use in the stock
 |---|---|---|---|
 | ![](docs/en/kumanda.png) | ![](docs/en/gezgin.png) | ![](docs/en/tani.png) | ![](docs/kaydedilen_kumanda.png) |
 
+| Device category | Brand list (A–Z, Left/Right jumps a letter) | Scanning one brand |
+|---|---|---|
+| ![](docs/en/kategori.png) | ![](docs/en/markalar.png) | ![](docs/en/marka_tarama.png) |
+
 ## Features
 
 - **Scan** with a non-toggling test key (Vol+ or Mute when the TV is on, Power when it is off).
@@ -24,7 +29,12 @@ of that TV's remote and saves it as a normal `.ir` file you can use in the stock
   open the whole remote.
 - **Identify**: point any working remote at the Flipper and press a key; the family is decoded
   and looked up directly, no scanning needed.
-- **Brand list**: pick a code set manually.
+- **Device categories**: TV, Audio (soundbars, AV receivers, speakers, CD), Projector and
+  Set-top box (cable/satellite/DVB-T/streaming). Switch with *Device* in the main menu.
+- **Brand list**: alphabetical, with the number of known codes per brand. Up/Down scrolls,
+  Left/Right jumps to the previous/next letter. OK scans only that brand's codes (or opens the
+  remote directly if the brand has a single code). Only the visible rows are read from the SD card,
+  so even the 195-brand audio list costs almost no RAM.
 - **Save** the found remote to `/ext/infrared/<name>.ir` (parsed and raw signals).
 - **Command explorer**: step through every command of the found address to discover buttons
   missing from the database, and add them to the remote.
@@ -37,10 +47,10 @@ of that TV's remote and saves it as a normal `.ir` file you can use in the stock
   [IrpTransmogrifier](https://github.com/bengtmartensson/IrpTransmogrifier)'s `IrpProtocols.xml`; on
   730 of 738 real captures the encoder output decodes to identical bits (both frames).
 
-## Database (`files/tv.uir`)
+## Databases (`files/*.uir`)
 
 Built offline by `tools/db_uret.py` from [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB)
-TV files plus the firmware's own `tv.ir`:
+plus the firmware's own `tv.ir` / `audio.ir` / `projectors.ir`:
 
 1. Parsed signals are grouped into families `(protocol, address)`; families that co-occur in the
    same remote files (e.g. Sony SIRC/SIRC15, Panasonic Kaseikyo) are merged into one code set.
@@ -50,9 +60,19 @@ TV files plus the firmware's own `tv.ir`:
 4. The rest are analysed by `tools/protokol_bul.py`: NEC-like frames with non-standard headers,
    time-scaled Sony captures, mark-stretched RC5 (e.g. Grundig), JVC, Sharp/Denon, Mitsubishi,
    Thomson, Proton, Konka and generic pulse-distance/biphase structures.
-5. Families common in Turkey (Vestel, Arçelik/Grundig, Samsung, LG …) are scanned first.
+5. Families common in Turkey (Vestel, Arçelik/Grundig, Samsung, LG …) are scanned first (TV).
+6. A brand index (case-folded, non-brands dropped) lists, per brand, the families and raw sets found
+   in that brand's files, ordered by how many of its files use them.
 
-Current build: 244 code sets, 275 families (176 scannable), 6,981 commands, 53 raw sets (537 raw signals).
+| Category | Code sets | Families (scannable) | Commands | Raw sets | Brands |
+|---|---|---|---|---|---|
+| TV | 244 | 275 (176) | 6,981 | 53 | 218 |
+| Audio | 392 | 450 (248) | 14,733 | 49 | 195 |
+| Projector | 99 | 102 (79) | 2,991 | 22 | 83 |
+| Set-top box | 157 | 160 (116) | 4,415 | 39 | 161 |
+
+Air conditioners are not included: they send the whole state in every frame and don't fit the
+family model.
 The generator is deterministic (`PYTHONHASHSEED=0`), so the same sources give a byte-identical `tv.uir`.
 
 Regenerate:
@@ -95,7 +115,8 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
   OK ile durdur, Sol/Sağ ile tek tek geri-ileri git, Yukarı ile tekrar gönder, Aşağı ile devam et;
   tutan kodda **OK ("Bu!")**.
 - **Tanı:** Çalışan bir kumandanın tuşuna bas; aile doğrudan bulunur.
-- **Marka listesi:** Kod setini elle seç.
+- **Cihaz:** TV, ses sistemi, projeksiyon, uydu/kablo.
+- **Marka listesi:** Alfabetik; Sol/Sağ ile harf atlanır, OK ile yalnız o markanın kodları taranır.
 - **Kaydet:** `/ext/infrared/<ad>.ir`.
 - **Komut gezgini:** Bulunan adreste veritabanında olmayan komutları dene ve kumandaya ekle.
 - Flipper'ın çözemediği ham kayıtlar da kullanılır; Türkiye'de yaygın markalar (Vestel,
@@ -104,6 +125,6 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
 Arayüz **Türkçe ve İngilizce**dir; ana menüdeki *Dil* öğesiyle değiştirilir ve seçim hatırlanır
 (varsayılan İngilizce). Flipper fontunda Türkçe karakter olmadığı için Türkçe metinler ASCII'dir.
 
-| Menü | Deneme tuşu | Tarama (durdu) | Kumanda | Komut gezgini |
+| Menü | Cihaz | Markalar | Marka taraması | Kumanda |
 |---|---|---|---|---|
-| ![](docs/menu.png) | ![](docs/secim.png) | ![](docs/tarama.png) | ![](docs/kumanda.png) | ![](docs/gezgin.png) |
+| ![](docs/menu.png) | ![](docs/kategori.png) | ![](docs/markalar.png) | ![](docs/marka_tarama.png) | ![](docs/kumanda.png) |
