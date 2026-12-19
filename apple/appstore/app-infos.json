@@ -1,0 +1,12 @@
+{
+  "en-US": {
+    "name": "Smart IR Remote",
+    "subtitle": "Remote finder for Flipper Zero",
+    "privacyPolicyURL": "https://smartir.canata.dev/privacy"
+  },
+  "tr": {
+    "name": "Smart IR Remote",
+    "subtitle": "Flipper Zero için kumanda",
+    "privacyPolicyURL": "https://smartir.canata.dev/privacy?lang=tr"
+  }
+}

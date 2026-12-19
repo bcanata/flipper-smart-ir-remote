@@ -143,7 +143,7 @@ struct ConnectionHero: View {
 
     var subtitle: String {
         switch model.linkState {
-        case .connected where model.demoMode:
+        case .connected where model.demoMode && !screenshotMode:
             return T("Demo mode · nothing is transmitted", "Demo modu · sinyal gönderilmez")
         case .connected: return T("Ready · point the Flipper at the device", "Hazır · Flipper'ı cihaza doğrult")
         case .failed(let e): return e

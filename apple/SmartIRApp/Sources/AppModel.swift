@@ -4,6 +4,14 @@ import SwiftUI
 
 /// Telefonun diline gore Turkce / Ingilizce metin
 let turkce = Locale.preferredLanguages.first?.hasPrefix("tr") ?? false
+
+/// Yalniz hata ayiklama derlemesi: App Store ekran goruntuleri icin demo baglantisi
+/// gercek baglanti gibi gorunur (-screenshots acilis argumani).
+#if DEBUG
+let screenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshots")
+#else
+let screenshotMode = false
+#endif
 func T(_ en: String, _ tr: String) -> String { turkce ? tr : en }
 
 // MARK: - Baglanti soyutlamasi (simulatorde sahte baglanti)
@@ -27,7 +35,7 @@ extension FlipperLink: IrLink {}
 /// Demo modu (ve simulator): Flipper olmadan arayuzu denemek icin sahte baglanti.
 /// Sinyal gondermez; Flipper'i olmayanlar ve App Store incelemesi icin.
 final class MockLink: IrLink {
-    var deviceName: String? = "SmartIR Demo"
+    var deviceName: String? = screenshotMode ? "Flipper Zero" : "SmartIR Demo"
     var onEvent: (@Sendable (IrEvent) -> Void)?
     var onDisconnect: (@Sendable () -> Void)?
     func connect(timeout: TimeInterval) async throws { try await Task.sleep(nanoseconds: 700_000_000) }
