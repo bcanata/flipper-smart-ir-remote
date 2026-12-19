@@ -32,6 +32,10 @@
 #include "uir_db.h"
 #include "uir_kod.h"
 #include "uni_ir_icons.h"
+#include "uir_dil.h"
+
+#define DIL_YOL APP_DATA_PATH("dil")
+uint8_t uir_dil = DilEn;
 
 #define SENTEZ_MAX 256
 
@@ -58,9 +62,12 @@ typedef enum {
     MenuTara,
     MenuTani,
     MenuSetler,
+    MenuDil,
 } MenuId;
 
-static const char* test_ad[3] = {"Power", "Mute", "Ses+"};
+static const char* test_ad(uint8_t test) {
+    return Y(test == 0 ? Y_TEST_POWER : test == 1 ? Y_TEST_MUTE : Y_TEST_SES);
+}
 
 typedef struct {
     bool ham; /* true: ham_idx'teki ham sinyal (veritabanindan) */
@@ -336,10 +343,10 @@ static void kumanda_menu_kur(App* a) {
         a->kumanda,
         a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad :
         a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
-                             "Bilinmeyen");
-    submenu_add_item(a->kumanda, "[ Kaydet ]", MENU_KAYDET, kumanda_submenu_cb, a);
+                             Y(Y_BILINMEYEN));
+    submenu_add_item(a->kumanda, Y(Y_KAYDET), MENU_KAYDET, kumanda_submenu_cb, a);
     if(a->hamset_idx < 0 || a->db.hamset[a->hamset_idx].kod)
-        submenu_add_item(a->kumanda, "[ Komut gezgini ]", MENU_GEZGIN, kumanda_submenu_cb, a);
+        submenu_add_item(a->kumanda, Y(Y_GEZGIN_MENU), MENU_GEZGIN, kumanda_submenu_cb, a);
     for(uint16_t i = 0; i < a->tus_say; i++)
         submenu_add_item(a->kumanda, a->tus[i].ad, i, kumanda_submenu_cb, a);
 }
@@ -405,7 +412,7 @@ static void kumanda_ac(App* a, int16_t set_idx, int16_t gezgin_fam) {
 static void kayit_ad_oner(App* a) {
     const char* s = a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad + 2 /* "~ " */ :
                     a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
-                                         "Kumanda";
+                                         Y(Y_KUMANDA);
     size_t j = 0;
     for(size_t i = 0; s[i] && s[i] != '/' && j < 15; i++) {
         char c = s[i];
@@ -413,8 +420,8 @@ static void kayit_ad_oner(App* a) {
             a->kayit_ad[j++] = c;
     }
     a->kayit_ad[j] = 0;
-    if(j == 0) strlcpy(a->kayit_ad, "Kumanda", sizeof(a->kayit_ad));
-    strlcat(a->kayit_ad, "_bulunan", sizeof(a->kayit_ad));
+    if(j == 0) strlcpy(a->kayit_ad, Y(Y_KUMANDA), sizeof(a->kayit_ad));
+    strlcat(a->kayit_ad, Y(Y_BULUNAN), sizeof(a->kayit_ad));
 }
 
 static bool kumanda_kaydet(App* a, const char* ad) {
@@ -468,7 +475,7 @@ static bool kumanda_kaydet(App* a, const char* ad) {
         const char* y = furi_string_get_cstr(yol);
         const char* kisa = strrchr(y, '/');
         static char baslik[40];
-        snprintf(baslik, sizeof(baslik), "Kaydedildi: %s", kisa ? kisa + 1 : y);
+        snprintf(baslik, sizeof(baslik), Y(Y_KAYDEDILDI), kisa ? kisa + 1 : y);
         submenu_set_header(a->kumanda, baslik);
     }
     furi_string_free(yol);
@@ -479,7 +486,7 @@ static void ad_giris_cb(void* ctx) {
     App* a = ctx;
     bool ok = kumanda_kaydet(a, a->kayit_ad);
     notification_message(a->notif, ok ? &sequence_success : &sequence_error);
-    if(!ok) submenu_set_header(a->kumanda, "Kayit HATASI");
+    if(!ok) submenu_set_header(a->kumanda, Y(Y_KAYIT_HATA));
     view_dispatcher_switch_to_view(a->vd, VKumanda);
 }
 
@@ -493,7 +500,7 @@ static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
             return;
         }
         kayit_ad_oner(a);
-        text_input_set_header_text(a->ad_giris, "Dosya adi (/ext/infrared)");
+        text_input_set_header_text(a->ad_giris, Y(Y_DOSYA_ADI));
         text_input_set_result_callback(
             a->ad_giris, ad_giris_cb, a, a->kayit_ad, sizeof(a->kayit_ad), false);
         view_dispatcher_switch_to_view(a->vd, VAd);
@@ -551,9 +558,9 @@ static void tara_ciz(Canvas* c, void* model) {
 
     if(m->secim) {
         canvas_set_font(c, FontPrimary);
-        canvas_draw_str(c, 0, 10, "Deneme tusu");
+        canvas_draw_str(c, 0, 10, Y(Y_DENEME));
         canvas_set_font(c, FontSecondary);
-        static const char* aciklama[3] = {"TV kapaliyken", "TV acikken", "TV acikken"};
+        const char* aciklama[3] = {Y(Y_TV_KAPALI), Y(Y_TV_ACIK), Y(Y_TV_ACIK)};
         for(uint8_t i = 0; i < 3; i++) {
             uint8_t t = test_sira[i];
             int y = 14 + i * 12;
@@ -562,17 +569,17 @@ static void tara_ciz(Canvas* c, void* model) {
                 canvas_set_color(c, ColorWhite);
             }
             canvas_draw_icon(c, 3, y + 1, test_ikon(t));
-            canvas_draw_str(c, 17, y + 10, test_ad[t]);
+            canvas_draw_str(c, 17, y + 10, test_ad(t));
             canvas_draw_str_aligned(c, 124, y + 2, AlignRight, AlignTop, aciklama[t]);
             canvas_set_color(c, ColorBlack);
         }
-        elements_button_center(c, "Basla");
+        elements_button_center(c, Y(Y_BASLA));
         return;
     }
 
     canvas_draw_icon(c, 0, 0, test_ikon(m->test));
     canvas_set_font(c, FontPrimary);
-    canvas_draw_str(c, 14, 9, test_ad[m->test]);
+    canvas_draw_str(c, 14, 9, test_ad(m->test));
     canvas_set_font(c, FontSecondary);
     snprintf(s, sizeof(s), "%u / %u", m->toplam ? m->pos + 1 : 0, m->toplam);
     canvas_draw_str_aligned(c, 127, 1, AlignRight, AlignTop, s);
@@ -582,26 +589,26 @@ static void tara_ciz(Canvas* c, void* model) {
     canvas_draw_str(c, 0, 21, furi_string_get_cstr(ad));
     furi_string_free(ad);
     if(m->ham)
-        canvas_draw_str(c, 0, 30, "Ham sinyal");
+        canvas_draw_str(c, 0, 30, Y(Y_HAM));
     else if(m->proto[0]) {
-        snprintf(s, sizeof(s), "%s  adres %lX  komut %lX", m->proto, (unsigned long)m->addr,
+        snprintf(s, sizeof(s), Y(Y_ADRES_KOMUT), m->proto, (unsigned long)m->addr,
                  (unsigned long)m->cmd);
         canvas_draw_str(c, 0, 30, s);
     }
     elements_progress_bar(c, 0, 33, 128, m->toplam ? (float)(m->pos + 1) / m->toplam : 0);
 
     if(m->calis) {
-        snprintf(s, sizeof(s), "Gonderiliyor, %u ms arayla", m->gecikme);
+        snprintf(s, sizeof(s), Y(Y_GONDERILIYOR), m->gecikme);
         canvas_draw_str_aligned(c, 64, 44, AlignCenter, AlignTop, s);
-        elements_button_left(c, "Yavas");
-        elements_button_center(c, "Dur");
-        elements_button_right(c, "Hizli");
+        elements_button_left(c, Y(Y_YAVAS));
+        elements_button_center(c, Y(Y_DUR));
+        elements_button_right(c, Y(Y_HIZLI));
     } else {
         canvas_draw_str_aligned(
-            c, 64, 44, AlignCenter, AlignTop, m->bitti ? "Liste bitti  ^ tekrar" : "^ tekrar   v devam");
-        elements_button_left(c, "Onceki");
-        elements_button_center(c, "Bu!");
-        elements_button_right(c, "Sonraki");
+            c, 64, 44, AlignCenter, AlignTop, m->bitti ? Y(Y_BITTI) : Y(Y_DURAKLADI));
+        elements_button_left(c, Y(Y_ONCEKI));
+        elements_button_center(c, Y(Y_BU));
+        elements_button_right(c, Y(Y_SONRAKI));
     }
 }
 
@@ -709,28 +716,28 @@ static void tani_ciz(Canvas* c, void* model) {
     canvas_clear(c);
     canvas_draw_icon(c, 0, 0, &I_tani_14x14);
     canvas_set_font(c, FontPrimary);
-    canvas_draw_str(c, 18, 11, "Tani");
+    canvas_draw_str(c, 18, 11, Y(Y_TANI));
     canvas_set_font(c, FontSecondary);
     if(!t->var) {
         elements_multiline_text_aligned(
-            c, 64, 22, AlignCenter, AlignTop, "Calisan bir kumandayi\nFlipper'a dogrultup\nbir tusa bas");
+            c, 64, 22, AlignCenter, AlignTop, Y(Y_TANI_ACIKLAMA));
         return;
     }
-    snprintf(s, sizeof(s), "%s  adres %lX  komut %lX", infrared_get_protocol_name(t->proto),
+    snprintf(s, sizeof(s), Y(Y_ADRES_KOMUT), infrared_get_protocol_name(t->proto),
              (unsigned long)t->addr, (unsigned long)t->cmd);
     canvas_draw_str(c, 0, 25, s);
     if(t->fam >= 0) {
         canvas_set_font(c, FontPrimary);
-        canvas_draw_str(c, 0, 38, "Bulundu");
+        canvas_draw_str(c, 0, 38, Y(Y_BULUNDU));
         canvas_set_font(c, FontSecondary);
         FuriString* ad = furi_string_alloc_set(t->set_ad);
         elements_string_fit_width(c, ad, 128);
         canvas_draw_str(c, 0, 48, furi_string_get_cstr(ad));
         furi_string_free(ad);
-        elements_button_center(c, "Kumanda");
+        elements_button_center(c, Y(Y_KUMANDA));
     } else {
-        canvas_draw_str(c, 0, 38, "Veritabaninda yok");
-        elements_button_center(c, "Gezgin");
+        canvas_draw_str(c, 0, 38, Y(Y_YOK));
+        elements_button_center(c, Y(Y_GEZGIN_BTN));
     }
 }
 
@@ -816,9 +823,9 @@ static void gezgin_ciz(Canvas* c, void* model) {
     char s[48];
     canvas_clear(c);
     canvas_set_font(c, FontPrimary);
-    canvas_draw_str(c, 0, 10, "Komut gezgini");
+    canvas_draw_str(c, 0, 10, Y(Y_GEZGIN));
     canvas_set_font(c, FontSecondary);
-    snprintf(s, sizeof(s), "%s  adres %lX",
+    snprintf(s, sizeof(s), Y(Y_ADRES),
              g->kod ? uir_kod_ad(g->kod) : infrared_get_protocol_name(g->proto),
              (unsigned long)g->addr);
     canvas_draw_str(c, 0, 22, s);
@@ -826,14 +833,14 @@ static void gezgin_ciz(Canvas* c, void* model) {
     snprintf(s, sizeof(s), "0x%02lX", (unsigned long)g->cmd);
     canvas_draw_str(c, 0, 40, s);
     canvas_set_font(c, FontSecondary);
-    canvas_draw_str(c, 60, 34, g->bilinen[0] ? g->bilinen : "(adsiz)");
+    canvas_draw_str(c, 60, 34, g->bilinen[0] ? g->bilinen : Y(Y_ADSIZ));
     if(g->eklenen) {
-        snprintf(s, sizeof(s), "+%u eklendi", g->eklenen);
+        snprintf(s, sizeof(s), Y(Y_EKLENDI), g->eklenen);
         canvas_draw_str(c, 60, 44, s);
     }
-    canvas_draw_str_aligned(c, 64, 44, AlignCenter, AlignTop, "^ v: +-1   OK uzun: ekle");
+    canvas_draw_str_aligned(c, 64, 44, AlignCenter, AlignTop, Y(Y_GEZGIN_IPUCU));
     elements_button_left(c, "-16");
-    elements_button_center(c, "Gonder");
+    elements_button_center(c, Y(Y_GONDER));
     elements_button_right(c, "+16");
 }
 
@@ -871,7 +878,7 @@ static bool gezgin_giris(InputEvent* e, void* ctx) {
             t->proto = g.proto;
             t->addr = g.addr;
             t->cmd = g.cmd;
-            snprintf(t->ad, sizeof(t->ad), "Ozel_%02lX", (unsigned long)(g.cmd & 0xFFFF));
+            snprintf(t->ad, sizeof(t->ad), Y(Y_OZEL), (unsigned long)(g.cmd & 0xFF));
             g.eklenen++;
             gezgin_bilinen(a, &g);
             notification_message(a->notif, &sequence_single_vibro);
@@ -889,7 +896,7 @@ static void setler_cb(void* ctx, uint32_t idx);
 
 static void setler_kur(App* a, bool dolu) {
     submenu_reset(a->setler);
-    submenu_set_header(a->setler, "Marka / kod seti");
+    submenu_set_header(a->setler, Y(Y_MARKA_BASLIK));
     if(!dolu) return;
     for(uint16_t i = 0; i < a->db.h.n_set; i++)
         submenu_add_item(a->setler, a->db.set[i].ad, i, setler_cb, a);
@@ -905,6 +912,9 @@ static void setler_cb(void* ctx, uint32_t idx) {
         kumanda_ac(a, (int16_t)idx, -1);
 }
 
+static void dil_kaydet(App* a);
+static void ana_menu_kur(App* a);
+
 static void menu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
     setler_kur(a, idx == MenuSetler);
@@ -915,10 +925,42 @@ static void menu_cb(void* ctx, uint32_t idx) {
     case MenuTani:
         tani_baslat(a);
         break;
+    case MenuDil:
+        uir_dil = uir_dil == DilTr ? DilEn : DilTr;
+        dil_kaydet(a);
+        ana_menu_kur(a);
+        menu_set_selected_item(a->menu, MenuDil);
+        break;
     case MenuSetler:
         view_dispatcher_switch_to_view(a->vd, VSetler);
         break;
     }
+}
+
+static void dil_yukle(App* a) {
+    File* f = storage_file_alloc(a->storage);
+    uint8_t d;
+    if(storage_file_open(f, DIL_YOL, FSAM_READ, FSOM_OPEN_EXISTING) &&
+       storage_file_read(f, &d, 1) == 1 && d < DilSayisi)
+        uir_dil = d;
+    storage_file_close(f);
+    storage_file_free(f);
+}
+
+static void dil_kaydet(App* a) {
+    storage_simply_mkdir(a->storage, APP_DATA_PATH(""));
+    File* f = storage_file_alloc(a->storage);
+    if(storage_file_open(f, DIL_YOL, FSAM_WRITE, FSOM_CREATE_ALWAYS)) storage_file_write(f, &uir_dil, 1);
+    storage_file_close(f);
+    storage_file_free(f);
+}
+
+static void ana_menu_kur(App* a) {
+    menu_reset(a->menu);
+    menu_add_item(a->menu, Y(Y_TARA), &I_tara_14x14, MenuTara, menu_cb, a);
+    menu_add_item(a->menu, Y(Y_TANI_MENU), &I_tani_14x14, MenuTani, menu_cb, a);
+    menu_add_item(a->menu, Y(Y_MARKA), &I_liste_14x14, MenuSetler, menu_cb, a);
+    menu_add_item(a->menu, Y(Y_DIL), &I_dil_14x14, MenuDil, menu_cb, a);
 }
 
 static uint32_t onceki_menu(void* ctx) {
@@ -985,10 +1027,9 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_set_navigation_event_callback(a->vd, gezinti_cb);
     view_dispatcher_attach_to_gui(a->vd, a->gui, ViewDispatcherTypeFullscreen);
 
+    dil_yukle(a);
     a->menu = menu_alloc();
-    menu_add_item(a->menu, "Tara", &I_tara_14x14, MenuTara, menu_cb, a);
-    menu_add_item(a->menu, "Tani (kumandadan)", &I_tani_14x14, MenuTani, menu_cb, a);
-    menu_add_item(a->menu, "Marka listesi", &I_liste_14x14, MenuSetler, menu_cb, a);
+    ana_menu_kur(a);
     view_set_previous_callback(menu_get_view(a->menu), onceki_yok);
     view_dispatcher_add_view(a->vd, VMenu, menu_get_view(a->menu));
 

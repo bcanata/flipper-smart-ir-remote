@@ -10,11 +10,11 @@ of that TV's remote and saves it as a normal `.ir` file you can use in the stock
 
 | Menu | Test key | Scanning | Paused on a hit |
 |---|---|---|---|
-| ![](docs/menu.png) | ![](docs/secim.png) | ![](docs/tarama_calisiyor.png) | ![](docs/tarama.png) |
+| ![](docs/en/menu.png) | ![](docs/en/secim.png) | ![](docs/en/tarama_calisiyor.png) | ![](docs/en/tarama.png) |
 
 | Full remote | Command explorer | Identify | Saved file in the stock Infrared app |
 |---|---|---|---|
-| ![](docs/kumanda.png) | ![](docs/gezgin.png) | ![](docs/tani.png) | ![](docs/kaydedilen_kumanda.png) |
+| ![](docs/en/kumanda.png) | ![](docs/en/gezgin.png) | ![](docs/en/tani.png) | ![](docs/kaydedilen_kumanda.png) |
 
 ## Features
 
@@ -30,6 +30,8 @@ of that TV's remote and saves it as a normal `.ir` file you can use in the stock
   missing from the database, and add them to the remote.
 - **Raw-only remotes are not lost**: captures that Flipper cannot decode are kept as raw sets,
   grouped by protocol + address where the protocol could be identified, and scanned last.
+- **English and Turkish UI** — switch with *Language* in the main menu; the choice is remembered
+  (`/ext/apps_data/uni_ir/dil`). English is the default.
 - Encoders for protocols Flipper has no encoder for (**JVC, Sharp, Denon, Mitsubishi, Thomson**),
   so the explorer works on those families too. Definitions follow
   [IrpTransmogrifier](https://github.com/bengtmartensson/IrpTransmogrifier)'s `IrpProtocols.xml`; on
@@ -99,4 +101,9 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
 - Flipper'ın çözemediği ham kayıtlar da kullanılır; Türkiye'de yaygın markalar (Vestel,
   Arçelik/Grundig, Samsung, LG) önce denenir.
 
-Arayüz Türkçedir (Flipper fontu nedeniyle Türkçe karaktersiz).
+Arayüz **Türkçe ve İngilizce**dir; ana menüdeki *Dil* öğesiyle değiştirilir ve seçim hatırlanır
+(varsayılan İngilizce). Flipper fontunda Türkçe karakter olmadığı için Türkçe metinler ASCII'dir.
+
+| Menü | Deneme tuşu | Tarama (durdu) | Kumanda | Komut gezgini |
+|---|---|---|---|---|
+| ![](docs/menu.png) | ![](docs/secim.png) | ![](docs/tarama.png) | ![](docs/kumanda.png) | ![](docs/gezgin.png) |
