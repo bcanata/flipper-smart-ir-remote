@@ -12,19 +12,25 @@ struct SmartIRApp: App {
             }
             .environmentObject(model)
             .tint(.flipper)
-            .task { await model.connect(quiet: true) }  // acilista sessizce baglanmayi dene
+            .fullScreenCover(isPresented: Binding(get: { !model.onboarded }, set: { _ in })) {
+                OnboardingView().environmentObject(model).tint(.flipper)
+            }
+            // Bluetooth izni ilk acilista degil, kullanici "Baglan" deyince istenir
+            .task { if model.onboarded { await model.connect(quiet: true) } }
         }
     }
 }
 
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
+    @State private var settings = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     ConnectionHero()
+                    if model.flipperAppOutdated { OutdatedNotice() }
 
                     if !model.favorites.isEmpty {
                         Text(T("My remotes", "Favorilerim")).font(.headline).padding(.leading, 4)
@@ -40,6 +46,9 @@ struct HomeView: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                               spacing: 12) {
                         ForEach(DeviceCategory.allCases) { c in CategoryTile(category: c) }
+                    }
+                    if let info = model.extended[model.category] {
+                        ExtendedDatabaseCard(info: info)
                     }
 
                     Text(T("Find the remote", "Kumandayı bul")).font(.headline).padding(.leading, 4)
@@ -74,7 +83,16 @@ struct HomeView: View {
                 .padding()
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Smart IR")
+            .navigationTitle("Smart IR Remote")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { BrandMark() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { settings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel(T("Settings", "Ayarlar"))
+                }
+            }
+            .sheet(isPresented: $settings) { SettingsView() }
         }
     }
 }
@@ -125,6 +143,8 @@ struct ConnectionHero: View {
 
     var subtitle: String {
         switch model.linkState {
+        case .connected where model.demoMode:
+            return T("Demo mode · nothing is transmitted", "Demo modu · sinyal gönderilmez")
         case .connected: return T("Ready · point the Flipper at the device", "Hazır · Flipper'ı cihaza doğrult")
         case .failed(let e): return e
         case .connecting: return T("Looking for your Flipper", "Flipper aranıyor")
@@ -229,5 +249,31 @@ struct FavoriteCard: View {
             Button(T("Save", "Kaydet")) { model.renameFavorite(favorite, to: newName) }
             Button(T("Cancel", "Vazgeç"), role: .cancel) {}
         }
+    }
+}
+
+/// Ust cubuktaki kucuk logo + yazi (buyuk baslik yerine)
+struct BrandMark: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            AppLogo(size: 26)
+            (Text("Smart IR").fontWeight(.bold) + Text(" Remote").fontWeight(.regular).foregroundColor(.secondary))
+                .font(.system(.headline, design: .rounded))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Smart IR Remote")
+    }
+}
+
+/// Uygulama ikonunun kucuk kopyasi, iOS ikon koselerine yakin yuvarlatmayla
+struct AppLogo: View {
+    let size: CGFloat
+    var body: some View {
+        Image("Logo").resizable().interpolation(.high)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 }

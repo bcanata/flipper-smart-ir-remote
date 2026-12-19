@@ -44,7 +44,19 @@ for i in 0..<3 {
     ctx.strokePath()
 }
 img.unlockFocus()
-let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
-let png = rep.representation(using: .png, properties: [:])!
-try! png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+// App Store ikonu alfa kanali kabul etmez: dogrudan opak (RGBX) baglama ciz
+func yaz(_ boy: Int, _ yol: String) {
+    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+    let bc = CGContext(data: nil, width: boy, height: boy, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    bc.interpolationQuality = .high
+    var r = CGRect(x: 0, y: 0, width: s, height: s)
+    let cg = img.cgImage(forProposedRect: &r, context: nil, hints: nil)!
+    bc.draw(cg, in: CGRect(x: 0, y: 0, width: boy, height: boy))
+    let rep = NSBitmapImageRep(cgImage: bc.makeImage()!)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: yol))
+}
+yaz(1024, CommandLine.arguments[1])
+// uygulama ici logo (ust cubuk ve ilk acilis ekrani)
+if CommandLine.arguments.count > 2 { yaz(256, CommandLine.arguments[2]) }
 print("ikon yazildi")

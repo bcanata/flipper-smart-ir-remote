@@ -17,20 +17,22 @@ protocol IrLink: AnyObject {
     func send(_ signal: IrSignal) async throws
     func listen(_ on: Bool) async throws
     func writeFile(name: String, contents: Data, favorite: Bool) async throws -> String
+    func dbInfo() async throws -> [DbFileInfo]
+    func downloadDatabase(_ info: DbFileInfo, progress: (@Sendable (Double) -> Void)?) async throws -> Data
     func disconnect()
 }
 
 extension FlipperLink: IrLink {}
 
-#if targetEnvironment(simulator)
-/// Simulatorde Bluetooth yok: arayuzu baglanmis halde gostermek icin sahte Flipper
+/// Demo modu (ve simulator): Flipper olmadan arayuzu denemek icin sahte baglanti.
+/// Sinyal gondermez; Flipper'i olmayanlar ve App Store incelemesi icin.
 final class MockLink: IrLink {
     var deviceName: String? = "SmartIR Demo"
     var onEvent: (@Sendable (IrEvent) -> Void)?
     var onDisconnect: (@Sendable () -> Void)?
     func connect(timeout: TimeInterval) async throws { try await Task.sleep(nanoseconds: 700_000_000) }
     func hello() async throws -> HelloInfo {
-        HelloInfo(protocolVersion: 1, maxPayload: 480, appVersion: "0.9", deviceName: "Demo")
+        HelloInfo(protocolVersion: 2, maxPayload: 480, appVersion: "demo", deviceName: "Demo")
     }
     func send(_ signal: IrSignal) async throws { try await Task.sleep(nanoseconds: 120_000_000) }
     func listen(_ on: Bool) async throws {
@@ -45,9 +47,12 @@ final class MockLink: IrLink {
         try await Task.sleep(nanoseconds: 300_000_000)
         return name
     }
+    func dbInfo() async throws -> [DbFileInfo] { [] }
+    func downloadDatabase(_ info: DbFileInfo, progress: (@Sendable (Double) -> Void)?) async throws -> Data {
+        throw LinkError.notConnected
+    }
     func disconnect() {}
 }
-#endif
 
 // MARK: - Gorunum metinleri
 
@@ -136,35 +141,161 @@ final class AppModel: ObservableObject {
     @Published var toast: String?
     @Published private(set) var lastEvent: IrEvent?
     @Published private(set) var favorites: [FavoriteRemote] = []
+    @AppStorage("onboarded") var onboarded = false
+    @AppStorage("demo") private var demoSaved = false
+    @Published private(set) var demoMode = false
+    /// Flipper uygulamasinin protokol surumu (bagliyken)
+    @Published private(set) var flipperProtocol: UInt8?
+    /// Flipper'da paketteki surumden farkli (genisletilmis) veritabani olan kategoriler
+    @Published private(set) var extended: [DeviceCategory: DbFileInfo] = [:]
+    @Published private(set) var usingExtended: Set<DeviceCategory> = []
+    @Published private(set) var downloadProgress: Double?
 
-    let link: IrLink
+    /// Flipper uygulamasindaki kategori sirasi (kat_dosya)
+    static let flipperOrder: [DeviceCategory] = [.tv, .audio, .projector, .setTopBox]
+    /// Bu surumun okuyabildigi .uir bicimi
+    static let supportedFormat: UInt16 = 4
+    /// Veritabani indirmek icin gereken en dusuk protokol
+    static let dbProtocol: UInt8 = 2
+    static let releasesURL = URL(string: "https://github.com/bcanata/flipper-smart-ir-remote/releases/latest")!
+    static let privacyURL = URL(string: "https://smartir.canata.dev/privacy")!
+    static let supportURL = URL(string: "https://smartir.canata.dev/support")!
+
+    private(set) var link: IrLink
 
     init() {
         #if targetEnvironment(simulator)
         link = MockLink()
+        demoMode = true
         #else
         link = FlipperLink()
         #endif
         category = DeviceCategory(rawValue: savedCategory) ?? .tv
         loadDatabase()
         loadFavorites()
+        #if !targetEnvironment(simulator)
+        if demoSaved { link = MockLink(); demoMode = true }
+        #endif
+        wireLink()
+    }
+
+    private func wireLink() {
         link.onDisconnect = { [weak self] in
             Task { @MainActor in
                 guard let self, case .connected = self.linkState else { return }
                 self.linkState = .disconnected
+                self.flipperProtocol = nil
+                self.extended = [:]
                 self.toast = T("Flipper disconnected", "Flipper bağlantısı koptu")
             }
         }
         link.onEvent = { [weak self] e in Task { @MainActor in self?.lastEvent = e } }
     }
 
+    /// Demo modunu acar/kapatir: sahte baglanti ile gercek Flipper arasinda gecer
+    func setDemo(_ on: Bool) {
+        #if !targetEnvironment(simulator)
+        guard on != demoMode else { return }
+        link.disconnect()
+        linkState = .disconnected
+        flipperProtocol = nil
+        extended = [:]
+        link = on ? MockLink() : FlipperLink()
+        demoMode = on
+        demoSaved = on
+        wireLink()
+        #endif
+    }
+
     var isConnected: Bool { if case .connected = linkState { return true }; return false }
 
+    // MARK: - Veritabani (paketteki + Flipper'dan indirilen genisletilmis)
+
+    private func bundledURL(_ c: DeviceCategory) -> URL? {
+        Bundle.main.url(forResource: c.rawValue, withExtension: "uir")
+            ?? Bundle.main.url(forResource: c.rawValue, withExtension: "uir", subdirectory: "Databases")
+    }
+
+    private func cachedURL(_ c: DeviceCategory) -> URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("db", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(c.fileName)
+    }
+
+    private var crcCache: [URL: UInt32] = [:]
+    private func fileCRC(_ url: URL) -> UInt32? {
+        if let c = crcCache[url] { return c }
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let c = crc32(d)
+        crcCache[url] = c
+        return c
+    }
+
     func loadDatabase() {
-        guard let url = Bundle.main.url(forResource: category.rawValue, withExtension: "uir")
-            ?? Bundle.main.url(forResource: category.rawValue, withExtension: "uir", subdirectory: "files")
-        else { database = nil; toast = T("Database missing", "Veritabanı yok"); return }
+        let cached = cachedURL(category)
+        if FileManager.default.fileExists(atPath: cached.path),
+           let db = try? IrDatabase(url: cached, category: category) {
+            database = db
+            usingExtended.insert(category)
+            return
+        }
+        usingExtended.remove(category)
+        guard let url = bundledURL(category) else { database = nil; toast = T("Database missing", "Veritabanı yok"); return }
         database = try? IrDatabase(url: url, category: category)
+    }
+
+    /// Flipper'daki veritabanlarini paketteki ve indirilmis olanlarla karsilastirir
+    func refreshExtended() async {
+        guard let v = flipperProtocol, v >= Self.dbProtocol else { extended = [:]; return }
+        do {
+            var yeni: [DeviceCategory: DbFileInfo] = [:]
+            for info in try await link.dbInfo() {
+                guard Int(info.category) < Self.flipperOrder.count, info.size > 0,
+                      info.format == Self.supportedFormat else { continue }
+                let c = Self.flipperOrder[Int(info.category)]
+                let cached = cachedURL(c)
+                if FileManager.default.fileExists(atPath: cached.path), fileCRC(cached) == info.crc32 { continue }
+                if let b = bundledURL(c), fileCRC(b) == info.crc32 { continue }
+                yeni[c] = info
+            }
+            extended = yeni
+        } catch {
+            extended = [:]
+        }
+    }
+
+    /// Secili kategorinin genisletilmis veritabanini Flipper'dan indirir
+    func downloadExtended() async {
+        guard let info = extended[category], downloadProgress == nil else { return }
+        let c = category
+        downloadProgress = 0
+        defer { downloadProgress = nil }
+        do {
+            let data = try await link.downloadDatabase(info) { p in
+                Task { @MainActor [weak self] in if self?.downloadProgress != nil { self?.downloadProgress = p } }
+            }
+            _ = try IrDatabase(data: data, category: c)  // acilamiyorsa kaydetme
+            let url = cachedURL(c)
+            try data.write(to: url, options: .atomic)
+            crcCache[url] = info.crc32
+            extended[c] = nil
+            if c == category { loadDatabase() }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            toast = T("Extended codes installed", "Genişletilmiş kodlar yüklendi")
+        } catch {
+            toast = friendly(error)
+        }
+    }
+
+    /// Indirilen veritabanini silip paketteki surume doner
+    func removeExtended(_ c: DeviceCategory) {
+        let url = cachedURL(c)
+        try? FileManager.default.removeItem(at: url)
+        crcCache[url] = nil
+        usingExtended.remove(c)
+        if c == category { loadDatabase() }
+        Task { await refreshExtended() }
     }
 
     func connect(quiet: Bool = false) async {
@@ -173,8 +304,10 @@ final class AppModel: ObservableObject {
         do {
             try await link.connect(timeout: quiet ? 8 : 15)
             let h = try await link.hello()
+            flipperProtocol = h.protocolVersion
             linkState = .connected(link.deviceName ?? h.deviceName)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            await refreshExtended()
         } catch {
             link.disconnect()
             linkState = quiet ? .disconnected : .failed(friendly(error))
@@ -184,10 +317,22 @@ final class AppModel: ObservableObject {
     func disconnect() {
         link.disconnect()
         linkState = .disconnected
+        flipperProtocol = nil
+        extended = [:]
+    }
+
+    /// Flipper uygulamasi eski: temel komutlar calisir, veritabani indirme calismaz
+    var flipperAppOutdated: Bool {
+        guard isConnected, !demoMode, let v = flipperProtocol else { return false }
+        return v < Self.dbProtocol
     }
 
     @discardableResult
     func send(_ s: IrSignal) async -> Bool {
+        guard downloadProgress == nil else {
+            toast = T("Wait until the download finishes", "İndirme bitene kadar bekle")
+            return false
+        }
         guard isConnected else { toast = T("Connect to your Flipper first", "Önce Flipper'a bağlan"); return false }
         do {
             try await link.send(s)

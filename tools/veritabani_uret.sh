@@ -16,3 +16,8 @@ python3 db_uret.py --kategori=tv          irdb .cache/tv.ir
 python3 db_uret.py --kategori=ses         irdb .cache/audio.ir
 python3 db_uret.py --kategori=projeksiyon irdb .cache/projectors.ir
 python3 db_uret.py --kategori=uydu        irdb
+# iPhone uygulamasi (App Store) yalniz CC0 veriyle paketlenir; genisletilmis
+# veritabani kullanicinin kendi Flipper'indan Bluetooth ile indirilir.
+for k in tv ses projeksiyon uydu; do
+  python3 db_uret.py --kategori=$k --cikti=../apple/SmartIRApp/Databases irdb
+done
