@@ -227,7 +227,8 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
         let son = try await request(.fileEnd, [])
         if son.payload.count > 3 {
             let n = Int(son.payload[2])
-            return String(decoding: son.payload[3..<min(son.payload.count, 3 + n)], as: UTF8.self)
+            let ad = String(decoding: son.payload[3..<min(son.payload.count, 3 + n)], as: UTF8.self)
+            return ad.hasSuffix(".ir") ? String(ad.dropLast(3)) : ad
         }
         return name
     }

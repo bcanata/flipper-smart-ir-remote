@@ -59,7 +59,11 @@ func run() async -> Int32 {
         if komut == "file" || komut == "all" {
             let ad = args.count > 1 && komut == "file" ? args[1] : "smartir_test"
             let ir = "Filetype: IR signals file\nVersion: 1\n#\nname: Power\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 08 00 00 00\n"
-            try await zamanla("file \(ad)") { try await link.writeFile(name: ad, contents: Data(ir.utf8)) }
+            let fav = args.contains("fav")
+            try await zamanla("file \(ad)\(fav ? " + favorite" : "")") {
+                let gercek = try await link.writeFile(name: ad, contents: Data(ir.utf8), favorite: fav)
+                print("  Flipper'daki ad: \(gercek).ir")
+            }
         }
         if komut == "listen" {
             let s = args.count > 1 ? Double(args[1]) ?? 10 : 10
