@@ -84,8 +84,13 @@ def marka(rel):
 def main():
     kategori = "tv"
     argv = sys.argv[1:]
-    if argv and argv[0].startswith("--kategori="):
-        kategori = argv.pop(0).split("=", 1)[1]
+    cikti_dizin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "files")
+    while argv and argv[0].startswith("--"):
+        o = argv.pop(0)
+        if o.startswith("--kategori="):
+            kategori = o.split("=", 1)[1]
+        elif o.startswith("--cikti="):
+            cikti_dizin = o.split("=", 1)[1]
     kok = argv[0]
     dosyalar = oku_tum(kok, kategori)
     global TURKIYE
@@ -218,7 +223,8 @@ def main():
     for k in mkod:
         out += MKOD.pack(k)
 
-    hedef = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "files", f"{kategori}.uir")
+    os.makedirs(cikti_dizin, exist_ok=True)
+    hedef = os.path.join(cikti_dizin, f"{kategori}.uir")
     open(hedef, "wb").write(out)
     dogrula(hedef, protos, setler, aileler, komutlar)
     dogrula_ham(hedef, hamsetler, hamlar)

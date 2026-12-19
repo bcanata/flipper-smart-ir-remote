@@ -63,3 +63,12 @@ size_t uir_cerceve_kodla(uint8_t tur, uint8_t id, const uint8_t* yuk, uint16_t n
     out[5 + n] = uir_crc8(out + 1, (size_t)n + 4);
     return (size_t)n + 6;
 }
+
+uint32_t uir_crc32(uint32_t crc, const uint8_t* veri, size_t n) {
+    crc = ~crc;
+    for(size_t i = 0; i < n; i++) {
+        crc ^= veri[i];
+        for(int b = 0; b < 8; b++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}

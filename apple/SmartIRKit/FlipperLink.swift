@@ -37,6 +37,21 @@ public struct HelloInfo: Sendable {
     }
 }
 
+/// Flipper'daki bir kategori veritabani (protokol v2)
+public struct DbFileInfo: Sendable, Equatable {
+    public let category: UInt8
+    public let size: UInt32
+    public let crc32: UInt32
+    public let format: UInt16
+    public init(category: UInt8, size: UInt32, crc32: UInt32, format: UInt16) {
+        self.category = category; self.size = size; self.crc32 = crc32; self.format = format
+    }
+}
+
+public func crc32(_ d: Data) -> UInt32 {
+    d.withUnsafeBytes { uir_crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, d.count) }
+}
+
 public struct IrEvent: Sendable {
     public let decoded: Bool
     public let protocolName: String
@@ -55,7 +70,8 @@ public struct IrEvent: Sendable {
 public enum MsgType: UInt8 {
     case hello = 0x01, send = 0x02, sendRaw = 0x03, listen = 0x04
     case fileBegin = 0x05, fileData = 0x06, fileEnd = 0x07, ping = 0x08
-    case result = 0x80, helloResp = 0x81, irEvent = 0x90
+    case dbInfo = 0x09, dbRead = 0x0A
+    case result = 0x80, helloResp = 0x81, dbInfoResp = 0x82, dbData = 0x83, irEvent = 0x90
 }
 
 struct Frame {
@@ -233,6 +249,36 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
         return name
     }
 
+    /// Protokol v2: Flipper'daki kategori veritabanlarinin boyut ve CRC'si
+    public func dbInfo() async throws -> [DbFileInfo] {
+        let f = try await request(.dbInfo, [])
+        guard f.type == MsgType.dbInfoResp.rawValue, !f.payload.isEmpty else { throw LinkError.badResponse("dbInfo") }
+        var r = Reader(f.payload)
+        let n = Int(r.u8())
+        guard f.payload.count >= 1 + n * 11 else { throw LinkError.badResponse("dbInfo length") }
+        return (0..<n).map { _ in
+            DbFileInfo(category: r.u8(), size: r.u32(), crc32: r.u32(), format: r.u16())
+        }
+    }
+
+    /// Bir kategori veritabanini indirir; CRC tutmazsa hata verir.
+    public func downloadDatabase(_ info: DbFileInfo, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
+        var out = Data(capacity: Int(info.size))
+        let parca = UInt16(Codec.maxPayload - 4)
+        while out.count < Int(info.size) {
+            let ofs = UInt32(out.count)
+            let f = try await request(.dbRead, [info.category] + le32(ofs) + le16(parca))
+            guard f.type == MsgType.dbData.rawValue, f.payload.count > 4 else { throw LinkError.badResponse("dbRead") }
+            var r = Reader(f.payload)
+            guard r.u32() == ofs else { throw LinkError.badResponse("dbRead offset") }
+            out.append(contentsOf: f.payload[4...])
+            progress?(Double(out.count) / Double(info.size))
+        }
+        if out.count > Int(info.size) { out = out.prefix(Int(info.size)) }
+        guard crc32(out) == info.crc32 else { throw LinkError.badResponse("database checksum") }
+        return out
+    }
+
     // MARK: - Istek / yanit
 
     private func request(_ type: MsgType, _ payload: [UInt8], timeout: TimeInterval = 6) async throws -> Frame {
@@ -245,10 +291,15 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
             return i
         }
         let frame = Codec.encode(type: type.rawValue, id: id, payload: payload)
-        let f = try await withTimeout(timeout, "response to 0x\(String(type.rawValue, radix: 16))") { [self] in
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Frame, Error>) in
+        let what = "response to 0x\(String(type.rawValue, radix: 16))"
+        // Zaman asimi bekleyeni dogrudan sonlandirir: gorev grubu yanit gelmeyen
+        // devami beklemeye devam edip sonsuza kadar asili kaliyordu.
+        let f: Frame = try await withCheckedThrowingContinuation { (c: CheckedContinuation<Frame, Error>) in
                 queue.async { [self] in
                     responseWaiter = (id, c)
+                    queue.asyncAfter(deadline: .now() + timeout) { [self] in
+                        if let w = responseWaiter, w.id == id { responseWaiter = nil; w.cont.resume(throwing: LinkError.timeout(what)) }
+                    }
                     Task { [self] in
                         do { try await self.write(frame) } catch {
                             self.queue.async { [self] in
@@ -257,7 +308,6 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
                         }
                     }
                 }
-            }
         }
         if f.type == MsgType.result.rawValue {
             guard f.payload.count >= 2 else { throw LinkError.badResponse("result") }

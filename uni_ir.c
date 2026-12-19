@@ -235,6 +235,12 @@ typedef struct {
     FuriString* kayit_yol;
     FuriString* bag_dosya_yol;
     bool bag_dosya_fav;
+    /* telefon veritabani indirmesi (protokol v2) */
+    uint32_t db_crc[KatSayisi];
+    bool db_crc_var[KatSayisi];
+    File* db_okuyucu;
+    int8_t db_okuyucu_kat;
+    bool db_bekletildi; /* telefon baglantisinda uygulamanin db tutamaci kapali */
 } App;
 
 typedef struct {
@@ -258,7 +264,7 @@ typedef struct {
 static bool db_oku(void* ctx, uint32_t off, void* buf, size_t len) {
     App* a = ctx; /* GUI ve TX is parcaciklari ayni dosyayi okur */
     furi_mutex_acquire(a->db_mtx, FuriWaitForever);
-    bool ok = storage_file_seek(a->db_dosya, off, true) &&
+    bool ok = a->db_dosya && storage_file_seek(a->db_dosya, off, true) &&
               storage_file_read(a->db_dosya, buf, len) == len;
     furi_mutex_release(a->db_mtx);
     return ok;
@@ -1465,13 +1471,89 @@ static uint8_t bag_dosya_ac(App* a, const UirCerceve* f) {
     return UirDurumTamam;
 }
 
+/* protokol v2: veritabani bilgisi (boyut, crc32, bicim) */
+static void bag_db_okuyucu_kapat(App* a) {
+    if(a->db_okuyucu) {
+        storage_file_close(a->db_okuyucu);
+        storage_file_free(a->db_okuyucu);
+        a->db_okuyucu = NULL;
+    }
+    a->db_okuyucu_kat = -1;
+}
+
+static void bag_db_bilgi(App* a, const UirCerceve* f) {
+    bag_model(a, "DB info");
+    /* ayni dosyanin ikinci kez acilmasi sonsuza dek bekletir: once okuyucuyu kapat */
+    bag_db_okuyucu_kapat(a);
+    uint8_t y[1 + KatSayisi * 11];
+    uint8_t n = 0;
+    y[n++] = KatSayisi;
+    uint8_t* buf = malloc(1024);
+    for(uint8_t k = 0; k < KatSayisi; k++) {
+        File* fl = storage_file_alloc(a->storage);
+        uint32_t boy = 0;
+        uint16_t surum = 0;
+        if(storage_file_open(fl, kat_dosya[k], FSAM_READ, FSOM_OPEN_EXISTING)) {
+            boy = (uint32_t)storage_file_size(fl);
+            if(storage_file_read(fl, buf, 6) == 6) surum = uir_u16(buf + 4);
+            if(!a->db_crc_var[k]) {
+                storage_file_seek(fl, 0, true);
+                uint32_t crc = 0;
+                size_t r;
+                while((r = storage_file_read(fl, buf, 1024)) > 0) crc = uir_crc32(crc, buf, r);
+                a->db_crc[k] = crc;
+                a->db_crc_var[k] = true;
+            }
+        }
+        storage_file_close(fl);
+        storage_file_free(fl);
+        y[n++] = k;
+        uir_yaz_u32(y + n, boy);
+        n += 4;
+        uir_yaz_u32(y + n, a->db_crc[k]);
+        n += 4;
+        uir_yaz_u16(y + n, surum);
+        n += 2;
+    }
+    free(buf);
+    bag_yanit(a, UirMsgDbInfoResp, f->id, y, n);
+}
+
+/* protokol v2: veritabanindan bir parca; false = okunamadi */
+static bool bag_db_oku(App* a, const UirCerceve* f) {
+    uint8_t k = f->yuk[0];
+    uint32_t ofs = uir_u32(f->yuk + 1);
+    uint16_t istek = uir_u16(f->yuk + 5);
+    if(istek > UIR_PROTO_YUK_MAX - 4) istek = UIR_PROTO_YUK_MAX - 4;
+    if(a->db_okuyucu_kat != k) {
+        bag_db_okuyucu_kapat(a);
+        a->db_okuyucu = storage_file_alloc(a->storage);
+        a->db_okuyucu_kat = k;
+        if(!storage_file_open(a->db_okuyucu, kat_dosya[k], FSAM_READ, FSOM_OPEN_EXISTING)) {
+            storage_file_free(a->db_okuyucu);
+            a->db_okuyucu = NULL;
+            a->db_okuyucu_kat = -1;
+            return false;
+        }
+    }
+    uint8_t* y = malloc(UIR_PROTO_YUK_MAX);
+    uir_yaz_u32(y, ofs);
+    size_t r = 0;
+    if(storage_file_seek(a->db_okuyucu, ofs, true)) r = storage_file_read(a->db_okuyucu, y + 4, istek);
+    bag_yanit(a, UirMsgDbData, f->id, y, (uint16_t)(4 + r));
+    free(y);
+    a->bag_sayac++;
+    if(ofs == 0 || (ofs / 16384) != ((ofs + r) / 16384)) bag_model(a, "DB read");
+    return true;
+}
+
 static void bag_isle(App* a, const UirCerceve* f) {
     uint8_t durum = UirDurumTamam;
     char son[32] = "";
     switch(f->tur) {
     case UirMsgHello: {
         uint8_t y[64];
-        const char* surum = "0.9";
+        const char* surum = "0.11";
         const char* cihaz = furi_hal_version_get_name_ptr();
         if(!cihaz) cihaz = "Zero";
         uint8_t n = 0;
@@ -1602,6 +1684,17 @@ static void bag_isle(App* a, const UirCerceve* f) {
     }
     case UirMsgPing:
         break;
+    case UirMsgDbInfo:
+        bag_db_bilgi(a, f);
+        return;
+    case UirMsgDbRead:
+        if(f->uzunluk != 7 || f->yuk[0] >= KatSayisi) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
+        if(bag_db_oku(a, f)) return;
+        durum = UirDurumGirisCikis;
+        break;
     default:
         durum = UirDurumDesteklenmiyor;
     }
@@ -1648,6 +1741,17 @@ static void bag_ac(App* a) {
         },
         true);
     view_dispatcher_switch_to_view(a->vd, VBag);
+    /* Flipper depolamasi acik bir dosyayi ikinci kez acmak isteyeni, ilki
+     * kapanana dek bekletir. Telefon veritabanini okuyabilsin diye uygulamanin
+     * kendi tutamacini baglanti boyunca kapatiriz. */
+    furi_mutex_acquire(a->db_mtx, FuriWaitForever);
+    if(a->db_dosya) {
+        storage_file_close(a->db_dosya);
+        storage_file_free(a->db_dosya);
+        a->db_dosya = NULL;
+        a->db_bekletildi = true;
+    }
+    furi_mutex_release(a->db_mtx);
     a->bag_sayac = 0;
     uir_cozucu_sifirla(&a->bag_coz);
     a->bag_akis = furi_stream_buffer_alloc(1024, 1);
@@ -1660,7 +1764,7 @@ static void bag_ac(App* a) {
     }
     with_view_model(a->v_bag, BagModel * m, { strlcpy(m->ad, uir_ble_ad(a->ble), sizeof(m->ad)); }, true);
     a->bag_calis = true;
-    a->bag_is = furi_thread_alloc_ex("UniIrBag", 3 * 1024, bag_dongu, a);
+    a->bag_is = furi_thread_alloc_ex("UniIrBag", 4 * 1024, bag_dongu, a);
     furi_thread_start(a->bag_is);
 }
 
@@ -1673,6 +1777,17 @@ static void bag_durdur(App* a) {
     }
     bag_dinle(a, false);
     bag_dosya_kapat(a);
+    bag_db_okuyucu_kapat(a);
+    furi_mutex_acquire(a->db_mtx, FuriWaitForever);
+    if(a->db_bekletildi) {
+        a->db_dosya = storage_file_alloc(a->storage);
+        if(!storage_file_open(a->db_dosya, kat_dosya[a->kat], FSAM_READ, FSOM_OPEN_EXISTING)) {
+            storage_file_free(a->db_dosya);
+            a->db_dosya = NULL;
+        }
+        a->db_bekletildi = false;
+    }
+    furi_mutex_release(a->db_mtx);
     free(a->bag_ham);
     a->bag_ham = NULL;
     if(a->ble) {
@@ -1800,6 +1915,7 @@ int32_t uni_ir_app(void* p) {
     a->hamset_idx = -1;
     a->gezgin_fam = -1;
     a->marka_idx = -1;
+    a->db_okuyucu_kat = -1;
     a->kayit_yol = furi_string_alloc();
     a->bag_dosya_yol = furi_string_alloc();
     a->db_mtx = furi_mutex_alloc(FuriMutexTypeNormal);

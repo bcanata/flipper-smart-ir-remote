@@ -6,7 +6,7 @@ App(
     requires=["gui", "storage", "notification", "bt"],
     stack_size=4 * 1024,
     fap_category="Infrared",
-    fap_version="0.10",
+    fap_version="0.11",
     fap_icon="uni_ir.png",
     fap_file_assets="files",
     fap_icon_assets="images",

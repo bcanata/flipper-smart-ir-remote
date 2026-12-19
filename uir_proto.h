@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define UIR_PROTO_SURUM     1
+#define UIR_PROTO_SURUM     2 /* 2: veritabani bilgisi ve okuma */
 #define UIR_PROTO_SOF       0xA5
 #define UIR_PROTO_YUK_MAX   480
 #define UIR_PROTO_CERCEVE_MAX (UIR_PROTO_YUK_MAX + 6)
@@ -19,8 +19,12 @@ typedef enum {
     UirMsgFileData = 0x06,
     UirMsgFileEnd = 0x07,
     UirMsgPing = 0x08,
+    UirMsgDbInfo = 0x09,
+    UirMsgDbRead = 0x0A,
     UirMsgResult = 0x80,
     UirMsgHelloResp = 0x81,
+    UirMsgDbInfoResp = 0x82,
+    UirMsgDbData = 0x83,
     UirMsgIrEvent = 0x90,
 } UirMsgTur;
 
@@ -47,6 +51,8 @@ typedef struct {
 } UirCozucu;
 
 uint8_t uir_crc8(const uint8_t* veri, size_t n);
+/* CRC-32 (IEEE, zlib ile ayni); parca parca: crc = uir_crc32(crc, ...), baslangic 0 */
+uint32_t uir_crc32(uint32_t crc, const uint8_t* veri, size_t n);
 
 void uir_cozucu_sifirla(UirCozucu* c);
 /* bayt ekler; tam ve gecerli cerceve olusunca out'a yazip true doner */

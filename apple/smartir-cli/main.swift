@@ -22,6 +22,7 @@ func necTimings(address: UInt8, command: UInt8) -> [UInt16] {
     return t + [560]
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
 let komut = args.first ?? "all"
 let link = FlipperLink()
@@ -71,6 +72,16 @@ func run() async -> Int32 {
             print("listening \(Int(s)) s — press a remote at the Flipper")
             try await Task.sleep(nanoseconds: UInt64(s * 1e9))
             try await link.listen(false)
+        }
+        if komut == "db" {
+            let bilgi = try await link.dbInfo()
+            for b in bilgi { print("  kategori \(b.category): \(b.size) bayt, crc \(String(b.crc32, radix: 16)), bicim v\(b.format)") }
+            let k = args.count > 1 ? Int(args[1]) ?? 0 : 0
+            if let b = bilgi.first(where: { Int($0.category) == k }) {
+                var d = Data()
+                try await zamanla("db indir kategori \(k) (\(b.size) bayt)") { d = try await link.downloadDatabase(b) }
+                if args.count > 2 { try d.write(to: URL(fileURLWithPath: args[2])) }
+            }
         }
         if komut == "bad" {  // hata yollari
             do { try await link.send(protocolName: "Yok", address: 0, command: 0) } catch { print("✓ unknown protocol rejected: \(error)") }
