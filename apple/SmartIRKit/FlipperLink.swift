@@ -29,6 +29,12 @@ public struct HelloInfo: Sendable {
     public let maxPayload: Int
     public let appVersion: String
     public let deviceName: String
+    public init(protocolVersion: UInt8, maxPayload: Int, appVersion: String, deviceName: String) {
+        self.protocolVersion = protocolVersion
+        self.maxPayload = maxPayload
+        self.appVersion = appVersion
+        self.deviceName = deviceName
+    }
 }
 
 public struct IrEvent: Sendable {
@@ -37,6 +43,13 @@ public struct IrEvent: Sendable {
     public let address: UInt32
     public let command: UInt32
     public let rawCount: Int
+    public init(decoded: Bool, protocolName: String, address: UInt32, command: UInt32, rawCount: Int) {
+        self.decoded = decoded
+        self.protocolName = protocolName
+        self.address = address
+        self.command = command
+        self.rawCount = rawCount
+    }
 }
 
 public enum MsgType: UInt8 {
