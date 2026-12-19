@@ -69,6 +69,9 @@ uint8_t uir_dil = DilEn;
 #define GECIKME_MAX  2000
 #define MENU_KAYDET  1000
 #define MENU_GEZGIN  1001
+#define MENU_FAVORI  1002
+#define FAV_YOL      EXT_PATH("favorites.txt")
+#define FAV_MAX      32
 
 typedef enum {
     VMenu,
@@ -76,6 +79,7 @@ typedef enum {
     VKumanda,
     VMarka,
     VBag,
+    VFav,
     VTani,
     VGezgin,
     VAd,
@@ -87,6 +91,7 @@ typedef enum {
     MenuSetler,
     MenuKat,
     MenuBag,
+    MenuFav,
     MenuDil,
 } MenuId;
 
@@ -102,6 +107,11 @@ typedef struct {
     uint32_t addr;
     uint32_t cmd;
     char ad[UIR_NAME_LEN];
+    /* .ir dosyasindan okunan ham tus (favoriler): sureler yigintta, tuslari_temizle birakir */
+    uint32_t* veri;
+    uint16_t veri_n;
+    uint32_t frek;
+    float duty;
 } Tus;
 
 #define LISTE_HAM 0x8000 /* tarama listesinde: ham set indeksi */
@@ -215,6 +225,16 @@ typedef struct {
     uint32_t bag_dosya_boy;
     InfraredWorker* bag_rx;
     uint32_t bag_sayac;
+
+    /* favoriler (/ext/favorites.txt, Arsiv ile ortak) */
+    Submenu* fav_menu;
+    FuriString* fav_yol[FAV_MAX];
+    uint8_t fav_say;
+    bool kayit_favori; /* kaydettikten sonra favorilere de ekle */
+    bool dosya_kumanda; /* acik kumanda bir .ir dosyasindan okundu */
+    FuriString* kayit_yol;
+    FuriString* bag_dosya_yol;
+    bool bag_dosya_fav;
 } App;
 
 typedef struct {
@@ -303,6 +323,13 @@ static void tx_kuyruk_kod(App* a, uint8_t kod, uint32_t addr, uint32_t cmd) {
 }
 
 static void tus_gonder(App* a, const Tus* t) {
+    if(t->veri) {
+        TxIs is = {.tur = TxGonder, .n = t->veri_n, .frek = t->frek, .duty = t->duty};
+        is.sure = malloc(sizeof(uint32_t) * t->veri_n);
+        memcpy(is.sure, t->veri, sizeof(uint32_t) * t->veri_n);
+        if(furi_message_queue_put(a->tx_q, &is, 0) != FuriStatusOk) free(is.sure);
+        return;
+    }
     if(t->ham)
         tx_kuyruk_ham(a, t->ham_idx);
     else if(t->kod)
@@ -422,19 +449,66 @@ static bool tus_var(App* a, const char* ad) {
     return false;
 }
 
+static void tuslari_temizle(App* a) {
+    for(uint16_t i = 0; i < a->tus_say; i++) {
+        free(a->tus[i].veri);
+        a->tus[i].veri = NULL;
+    }
+    a->tus_say = 0;
+}
+
+/* ---- favoriler: /ext/favorites.txt, satir basina bir yol (Arsiv uygulamasiyla ayni dosya) ---- */
+
+static bool fav_satir_oku(File* f, FuriString* satir) {
+    furi_string_reset(satir);
+    char c;
+    bool okundu = false;
+    while(storage_file_read(f, &c, 1) == 1) {
+        okundu = true;
+        if(c == '\n') return true;
+        if(c != '\r') furi_string_push_back(satir, c);
+    }
+    return okundu;
+}
+
+static bool fav_var(App* a, const char* yol) {
+    File* f = storage_file_alloc(a->storage);
+    FuriString* satir = furi_string_alloc();
+    bool var = false;
+    if(storage_file_open(f, FAV_YOL, FSAM_READ, FSOM_OPEN_EXISTING))
+        while(!var && fav_satir_oku(f, satir)) var = furi_string_equal_str(satir, yol);
+    storage_file_close(f);
+    storage_file_free(f);
+    furi_string_free(satir);
+    return var;
+}
+
+static bool fav_ekle(App* a, const char* yol) {
+    if(fav_var(a, yol)) return true;
+    File* f = storage_file_alloc(a->storage);
+    bool ok = storage_file_open(f, FAV_YOL, FSAM_WRITE, FSOM_OPEN_APPEND) &&
+              storage_file_write(f, yol, strlen(yol)) == strlen(yol) && storage_file_write(f, "\n", 1) == 1;
+    storage_file_close(f);
+    storage_file_free(f);
+    return ok;
+}
+
 static void kumanda_menu_kur(App* a) {
     submenu_reset(a->kumanda);
     UirSet st;
-    strlcpy(
+    if(!a->dosya_kumanda) strlcpy(
         a->baslik,
         a->hamset_idx >= 0                                        ? a->db.hamset[a->hamset_idx].ad :
         a->set_idx >= 0 && uir_db_set(&a->db, a->set_idx, &st) ? st.ad :
                                                                     Y(Y_BILINMEYEN),
         sizeof(a->baslik));
     submenu_set_header(a->kumanda, a->baslik);
-    submenu_add_item(a->kumanda, Y(Y_KAYDET), MENU_KAYDET, kumanda_submenu_cb, a);
-    if(a->hamset_idx < 0 || a->db.hamset[a->hamset_idx].kod)
-        submenu_add_item(a->kumanda, Y(Y_GEZGIN_MENU), MENU_GEZGIN, kumanda_submenu_cb, a);
+    if(!a->dosya_kumanda) {
+        submenu_add_item(a->kumanda, Y(Y_FAV_EKLE), MENU_FAVORI, kumanda_submenu_cb, a);
+        submenu_add_item(a->kumanda, Y(Y_KAYDET), MENU_KAYDET, kumanda_submenu_cb, a);
+        if(a->hamset_idx < 0 || a->db.hamset[a->hamset_idx].kod)
+            submenu_add_item(a->kumanda, Y(Y_GEZGIN_MENU), MENU_GEZGIN, kumanda_submenu_cb, a);
+    }
     for(uint16_t i = 0; i < a->tus_say; i++)
         submenu_add_item(a->kumanda, a->tus[i].ad, i, kumanda_submenu_cb, a);
 }
@@ -443,10 +517,11 @@ static void kumanda_menu_kur(App* a) {
 /* ham set: kaynak dosyanin adli ham tuslari */
 static void kumanda_ac_ham(App* a, int16_t hs_idx) {
     const UirHamSet* hs = &a->db.hamset[hs_idx];
+    a->dosya_kumanda = false;
     a->hamset_idx = hs_idx;
     a->set_idx = -1;
     a->gezgin_fam = -1;
-    a->tus_say = 0;
+    tuslari_temizle(a);
     for(uint16_t j = 0; j < hs->ham_count && a->tus_say < MAX_TUS; j++) {
         UirHam h;
         if(!uir_db_ham(&a->db, hs->ham_first + j, &h)) continue;
@@ -468,9 +543,10 @@ static void kumanda_ac_ham(App* a, int16_t hs_idx) {
 }
 
 static void kumanda_ac(App* a, int16_t set_idx, int16_t gezgin_fam) {
+    a->dosya_kumanda = false;
     a->hamset_idx = -1;
     a->set_idx = set_idx;
-    a->tus_say = 0;
+    tuslari_temizle(a);
     a->gezgin_fam = gezgin_fam;
     if(set_idx >= 0) {
         UirSet st;
@@ -565,8 +641,10 @@ static bool kumanda_kaydet(App* a, const char* ad) {
         const char* y = furi_string_get_cstr(yol);
         const char* kisa = strrchr(y, '/');
         static char baslik[40];
-        snprintf(baslik, sizeof(baslik), Y(Y_KAYDEDILDI), kisa ? kisa + 1 : y);
+        if(a->kayit_favori) ok = fav_ekle(a, y);
+        snprintf(baslik, sizeof(baslik), Y(a->kayit_favori ? Y_FAV_EKLENDI : Y_KAYDEDILDI), kisa ? kisa + 1 : y);
         submenu_set_header(a->kumanda, baslik);
+        furi_string_set(a->kayit_yol, yol);
     }
     furi_string_free(yol);
     return ok;
@@ -584,7 +662,8 @@ static void gezgin_ac(App* a);
 
 static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
-    if(idx == MENU_KAYDET) {
+    if(idx == MENU_KAYDET || idx == MENU_FAVORI) {
+        a->kayit_favori = idx == MENU_FAVORI;
         if(a->tus_say == 0) {
             notification_message(a->notif, &sequence_error);
             return;
@@ -880,7 +959,7 @@ static bool tani_giris(InputEvent* e, void* ctx) {
             /* veritabaninda olmayan aile: bos kumanda + gezgin bu adreste */
             a->set_idx = -1;
             a->hamset_idx = -1;
-            a->tus_say = 0;
+            tuslari_temizle(a);
             a->gezgin_fam = -1;
             kumanda_menu_kur(a);
             with_view_model(
@@ -1136,6 +1215,7 @@ static bool marka_giris(InputEvent* e, void* ctx) {
 static void ayar_kaydet(App* a);
 static void ana_menu_kur(App* a);
 static void bag_ac(App* a);
+static void fav_ac(App* a);
 
 static void menu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
@@ -1167,7 +1247,7 @@ static void menu_cb(void* ctx, uint32_t idx) {
         a->set_idx = -1;
         a->hamset_idx = -1;
         a->gezgin_fam = -1;
-        a->tus_say = 0;
+        tuslari_temizle(a);
         a->gonderilen = -1;
         a->marka_idx = -1;
         furi_mutex_release(a->mtx);
@@ -1182,7 +1262,106 @@ static void menu_cb(void* ctx, uint32_t idx) {
     case MenuBag:
         bag_ac(a);
         break;
+    case MenuFav:
+        fav_ac(a);
+        break;
     }
+}
+
+/* ---------- favoriler menusu ---------- */
+
+/* .ir dosyasini okuyup kumanda olarak acar (protokollu ve ham tuslar) */
+static bool dosya_kumanda_ac(App* a, const char* yol) {
+    tuslari_temizle(a);
+    FlipperFormat* ff = flipper_format_file_alloc(a->storage);
+    FuriString* s = furi_string_alloc();
+    uint32_t surum;
+    bool ok = flipper_format_file_open_existing(ff, yol) && flipper_format_read_header(ff, s, &surum);
+    while(ok && a->tus_say < MAX_TUS && flipper_format_read_string(ff, "name", s)) {
+        Tus* t = &a->tus[a->tus_say];
+        memset(t, 0, sizeof(*t));
+        strlcpy(t->ad, furi_string_get_cstr(s), sizeof(t->ad));
+        if(!flipper_format_read_string(ff, "type", s)) break;
+        if(furi_string_equal_str(s, "parsed")) {
+            uint8_t adr[4] = {0}, kom[4] = {0};
+            if(!flipper_format_read_string(ff, "protocol", s)) break;
+            InfraredProtocol p = infrared_get_protocol_by_name(furi_string_get_cstr(s));
+            if(!flipper_format_read_hex(ff, "address", adr, 4) || !flipper_format_read_hex(ff, "command", kom, 4))
+                break;
+            if(!infrared_is_protocol_valid(p)) continue;
+            t->proto = p;
+            memcpy(&t->addr, adr, 4);
+            memcpy(&t->cmd, kom, 4);
+            a->tus_say++;
+        } else if(furi_string_equal_str(s, "raw")) {
+            uint32_t frek = 38000, n = 0;
+            float duty = 0.33f;
+            if(!flipper_format_read_uint32(ff, "frequency", &frek, 1) ||
+               !flipper_format_read_float(ff, "duty_cycle", &duty, 1) ||
+               !flipper_format_get_value_count(ff, "data", &n))
+                break;
+            if(n == 0 || n > 1024) continue;
+            t->veri = malloc(sizeof(uint32_t) * n);
+            if(!flipper_format_read_uint32(ff, "data", t->veri, n)) {
+                free(t->veri);
+                t->veri = NULL;
+                break;
+            }
+            t->veri_n = (uint16_t)n;
+            t->frek = frek;
+            t->duty = duty;
+            a->tus_say++;
+        }
+    }
+    flipper_format_free(ff);
+    furi_string_free(s);
+    if(!a->tus_say) return false;
+    const char* ad = strrchr(yol, '/');
+    strlcpy(a->baslik, ad ? ad + 1 : yol, sizeof(a->baslik));
+    char* nokta = strrchr(a->baslik, '.');
+    if(nokta) *nokta = 0;
+    a->dosya_kumanda = true;
+    a->set_idx = -1;
+    a->hamset_idx = -1;
+    a->gezgin_fam = -1;
+    kumanda_menu_kur(a);
+    view_dispatcher_switch_to_view(a->vd, VKumanda);
+    return true;
+}
+
+static void fav_cb(void* ctx, uint32_t idx) {
+    App* a = ctx;
+    if(idx >= a->fav_say || !dosya_kumanda_ac(a, furi_string_get_cstr(a->fav_yol[idx])))
+        notification_message(a->notif, &sequence_error);
+}
+
+/* favorites.txt icindeki .ir dosyalarini listeler */
+static void fav_ac(App* a) {
+    for(uint8_t i = 0; i < a->fav_say; i++) furi_string_free(a->fav_yol[i]);
+    a->fav_say = 0;
+    submenu_reset(a->fav_menu);
+    submenu_set_header(a->fav_menu, Y(Y_FAV_MENU));
+    File* f = storage_file_alloc(a->storage);
+    FuriString* satir = furi_string_alloc();
+    if(storage_file_open(f, FAV_YOL, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        while(a->fav_say < FAV_MAX && fav_satir_oku(f, satir)) {
+            if(!furi_string_end_with_str(satir, ".ir") || !storage_file_exists(a->storage, furi_string_get_cstr(satir)))
+                continue;
+            a->fav_yol[a->fav_say] = furi_string_alloc_set(satir);
+            const char* y = furi_string_get_cstr(satir);
+            const char* ad = strrchr(y, '/');
+            FuriString* etiket = furi_string_alloc_set_str(ad ? ad + 1 : y);
+            furi_string_left(etiket, furi_string_size(etiket) - 3);
+            submenu_add_item(a->fav_menu, furi_string_get_cstr(etiket), a->fav_say, fav_cb, a);
+            furi_string_free(etiket);
+            a->fav_say++;
+        }
+    }
+    storage_file_close(f);
+    storage_file_free(f);
+    furi_string_free(satir);
+    if(!a->fav_say) submenu_set_header(a->fav_menu, Y(Y_FAV_YOK));
+    view_dispatcher_switch_to_view(a->vd, VFav);
 }
 
 /* ---------- telefon baglantisi ---------- */
@@ -1273,13 +1452,16 @@ static uint8_t bag_dosya_ac(App* a, const UirCerceve* f) {
         furi_string_printf(yol, "%s/%s_%d.ir", KAYIT_DIZIN, ad, n);
     a->bag_dosya = storage_file_alloc(a->storage);
     bool ok = storage_file_open(a->bag_dosya, furi_string_get_cstr(yol), FSAM_WRITE, FSOM_CREATE_NEW);
-    furi_string_free(yol);
     if(!ok) {
+        furi_string_free(yol);
         storage_file_free(a->bag_dosya);
         a->bag_dosya = NULL;
         return UirDurumGirisCikis;
     }
     a->bag_dosya_boy = 0;
+    furi_string_set(a->bag_dosya_yol, yol);
+    furi_string_free(yol);
+    a->bag_dosya_fav = f->uzunluk > 1 + f->yuk[0] && (f->yuk[1 + f->yuk[0]] & 1);
     return UirDurumTamam;
 }
 
@@ -1398,11 +1580,26 @@ static void bag_isle(App* a, const UirCerceve* f) {
             a->bag_dosya_boy += f->uzunluk;
         }
         break;
-    case UirMsgFileEnd:
-        if(!a->bag_dosya) durum = UirDurumBozukArguman;
+    case UirMsgFileEnd: {
+        if(!a->bag_dosya) {
+            durum = UirDurumBozukArguman;
+            break;
+        }
         bag_dosya_kapat(a);
-        strlcpy(son, "FILE saved", sizeof(son));
-        break;
+        const char* y = furi_string_get_cstr(a->bag_dosya_yol);
+        if(a->bag_dosya_fav && !fav_ekle(a, y)) durum = UirDurumGirisCikis;
+        /* yanit: sonuc + gercek dosya adi (cakismada _2 eklenmis olabilir) */
+        const char* ad = strrchr(y, '/');
+        ad = ad ? ad + 1 : y;
+        uint8_t l = 0;
+        while(l < 40 && ad[l]) l++;
+        uint8_t yk[44] = {f->tur, durum, l};
+        memcpy(yk + 3, ad, l);
+        bag_yanit(a, UirMsgResult, f->id, yk, (uint16_t)(3 + l));
+        a->bag_sayac++;
+        bag_model(a, a->bag_dosya_fav ? "FILE + fav" : "FILE saved");
+        return;
+    }
     case UirMsgPing:
         break;
     default:
@@ -1559,6 +1756,7 @@ static void ana_menu_kur(App* a) {
     snprintf(a->kat_etiket, sizeof(a->kat_etiket), Y(Y_KAT_FMT), Y(kat_ad[a->kat]));
     menu_add_item(a->menu, a->kat_etiket, kat_ikon(a->kat), MenuKat, menu_cb, a);
     menu_add_item(a->menu, Y(Y_BAG_MENU), &I_bag_14x14, MenuBag, menu_cb, a);
+    menu_add_item(a->menu, Y(Y_FAV_MENU), &I_fav_14x14, MenuFav, menu_cb, a);
     menu_add_item(a->menu, Y(Y_DIL), &I_dil_14x14, MenuDil, menu_cb, a);
 }
 
@@ -1602,6 +1800,8 @@ int32_t uni_ir_app(void* p) {
     a->hamset_idx = -1;
     a->gezgin_fam = -1;
     a->marka_idx = -1;
+    a->kayit_yol = furi_string_alloc();
+    a->bag_dosya_yol = furi_string_alloc();
     a->db_mtx = furi_mutex_alloc(FuriMutexTypeNormal);
     a->storage = furi_record_open(RECORD_STORAGE);
     a->notif = furi_record_open(RECORD_NOTIFICATION);
@@ -1635,6 +1835,9 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_add_view(a->vd, VMarka, a->v_marka);
     a->v_bag = ozel_view(a, bag_ciz, bag_giris, sizeof(BagModel));
     view_dispatcher_add_view(a->vd, VBag, a->v_bag);
+    a->fav_menu = submenu_alloc();
+    view_set_previous_callback(submenu_get_view(a->fav_menu), onceki_menu);
+    view_dispatcher_add_view(a->vd, VFav, submenu_get_view(a->fav_menu));
 
     a->kumanda = submenu_alloc();
     view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
@@ -1673,6 +1876,7 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_remove_view(a->vd, VMenu);
     view_dispatcher_remove_view(a->vd, VMarka);
     view_dispatcher_remove_view(a->vd, VBag);
+    view_dispatcher_remove_view(a->vd, VFav);
     view_dispatcher_remove_view(a->vd, VKumanda);
     view_dispatcher_remove_view(a->vd, VAd);
     view_dispatcher_remove_view(a->vd, VTara);
@@ -1681,6 +1885,11 @@ int32_t uni_ir_app(void* p) {
     menu_free(a->menu);
     view_free(a->v_marka);
     view_free(a->v_bag);
+    submenu_free(a->fav_menu);
+    for(uint8_t i = 0; i < a->fav_say; i++) furi_string_free(a->fav_yol[i]);
+    tuslari_temizle(a);
+    furi_string_free(a->kayit_yol);
+    furi_string_free(a->bag_dosya_yol);
     submenu_free(a->kumanda);
     text_input_free(a->ad_giris);
     view_free(a->v_tara);

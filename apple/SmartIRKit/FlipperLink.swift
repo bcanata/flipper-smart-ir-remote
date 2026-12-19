@@ -1,6 +1,6 @@
 // Flipper "Telefon baglantisi" modu icin BLE istemcisi (docs/PROTOCOL.md).
 // Cerceveleme Flipper ile ayni C kodunu (uir_proto.c) kullanir.
-import CoreBluetooth
+@preconcurrency import CoreBluetooth
 import CUIR
 import Foundation
 
@@ -211,10 +211,12 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
 
     public func listen(_ on: Bool) async throws { _ = try await request(.listen, [on ? 1 : 0]) }
 
-    /// .ir dosyasini /ext/infrared/<name>.ir olarak yazar
-    public func writeFile(name: String, contents: Data) async throws {
+    /// .ir dosyasini /ext/infrared/<name>.ir olarak yazar; favorite: Flipper'in favorilerine de ekle.
+    /// Flipper'in kullandigi gercek adi doner (ad varsa _2 gibi ek alabilir).
+    @discardableResult
+    public func writeFile(name: String, contents: Data, favorite: Bool = false) async throws -> String {
         let ad = Array(name.utf8.prefix(32))
-        _ = try await request(.fileBegin, [UInt8(ad.count)] + ad)
+        _ = try await request(.fileBegin, [UInt8(ad.count)] + ad + [favorite ? 1 : 0])
         var ofs = 0
         let bytes = [UInt8](contents)
         while ofs < bytes.count {
@@ -222,7 +224,12 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
             _ = try await request(.fileData, Array(bytes[ofs..<ofs + k]))
             ofs += k
         }
-        _ = try await request(.fileEnd, [])
+        let son = try await request(.fileEnd, [])
+        if son.payload.count > 3 {
+            let n = Int(son.payload[2])
+            return String(decoding: son.payload[3..<min(son.payload.count, 3 + n)], as: UTF8.self)
+        }
+        return name
     }
 
     // MARK: - Istek / yanit
@@ -242,8 +249,8 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
                 queue.async { [self] in
                     responseWaiter = (id, c)
                     Task { [self] in
-                        do { try await write(frame) } catch {
-                            queue.async { [self] in
+                        do { try await self.write(frame) } catch {
+                            self.queue.async { [self] in
                                 if let w = responseWaiter, w.id == id { responseWaiter = nil; w.cont.resume(throwing: error) }
                             }
                         }

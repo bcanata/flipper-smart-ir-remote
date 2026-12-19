@@ -15,20 +15,28 @@ public enum TestKey: Int, CaseIterable, Identifiable, Sendable {
     public var id: Int { rawValue }
 }
 
-public enum IrSignal: Sendable, Equatable {
+public enum IrSignal: Sendable, Equatable, Codable {
     case parsed(protocolName: String, address: UInt32, command: UInt32)
     case raw(frequency: UInt32, duty: Float, timings: [UInt32])
 }
 
-public struct IrButton: Identifiable, Sendable {
-    public let id = UUID()
+public struct IrButton: Identifiable, Sendable, Codable {
+    public var id = UUID()
     public let name: String
     public let signal: IrSignal
+    public init(name: String, signal: IrSignal) {
+        self.name = name
+        self.signal = signal
+    }
 }
 
-public struct IrRemote: Sendable {
+public struct IrRemote: Sendable, Codable {
     public let title: String
     public let buttons: [IrButton]
+    public init(title: String, buttons: [IrButton]) {
+        self.title = title
+        self.buttons = buttons
+    }
 }
 
 /// Tarama listesindeki bir kod: aile ya da (cozulemeyen) ham set

@@ -26,6 +26,16 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     ConnectionHero()
 
+                    if !model.favorites.isEmpty {
+                        Text(T("My remotes", "Favorilerim")).font(.headline).padding(.leading, 4)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(model.favorites) { f in FavoriteCard(favorite: f) }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+
                     Text(T("Device", "Cihaz")).font(.headline).padding(.leading, 4)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                               spacing: 12) {
@@ -173,5 +183,51 @@ struct ActionRow: View {
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+
+/// Ana ekrandaki favori kumanda karti
+struct FavoriteCard: View {
+    @EnvironmentObject var model: AppModel
+    let favorite: FavoriteRemote
+    @State private var renaming = false
+    @State private var newName = ""
+
+    var body: some View {
+        let cat = DeviceCategory(rawValue: favorite.category) ?? .tv
+        NavigationLink {
+            RemoteView(remote: favorite.remote, suggestedName: favorite.name)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: cat.symbol).font(.title3).foregroundStyle(Color.flipper)
+                    Spacer()
+                    Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
+                }
+                Spacer(minLength: 0)
+                Text(favorite.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(T("\(favorite.remote.buttons.count) keys", "\(favorite.remote.buttons.count) tuş"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(width: 150, height: 118, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { newName = favorite.name; renaming = true } label: {
+                Label(T("Rename", "Yeniden adlandır"), systemImage: "pencil")
+            }
+            Button(role: .destructive) { model.removeFavorite(favorite) } label: {
+                Label(T("Remove", "Kaldır"), systemImage: "star.slash")
+            }
+        }
+        .alert(T("Rename", "Yeniden adlandır"), isPresented: $renaming) {
+            TextField(T("Name", "Ad"), text: $newName)
+            Button(T("Save", "Kaydet")) { model.renameFavorite(favorite, to: newName) }
+            Button(T("Cancel", "Vazgeç"), role: .cancel) {}
+        }
     }
 }

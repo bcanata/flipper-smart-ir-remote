@@ -69,6 +69,10 @@ typedef enum {
     Y_BAG_HATA,
     Y_BAG_SAYAC,
     Y_BAG_KAPAT,
+    Y_FAV_MENU,
+    Y_FAV_EKLE,
+    Y_FAV_YOK,
+    Y_FAV_EKLENDI,
     Y_SAYISI,
 } YaziId;
 
@@ -131,6 +135,10 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_BAG_HATA] = "Bluetooth failed",
     [Y_BAG_SAYAC] = "%lu commands",
     [Y_BAG_KAPAT] = "Close",
+    [Y_FAV_MENU] = "Favorites",
+    [Y_FAV_EKLE] = "[ * Add to favorites ]",
+    [Y_FAV_YOK] = "No IR favorites yet",
+    [Y_FAV_EKLENDI] = "* Favorite: %s",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -192,6 +200,10 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_BAG_HATA] = "Bluetooth acilamadi",
     [Y_BAG_SAYAC] = "%lu komut",
     [Y_BAG_KAPAT] = "Kapat",
+    [Y_FAV_MENU] = "Favoriler",
+    [Y_FAV_EKLE] = "[ * Favorilere ekle ]",
+    [Y_FAV_YOK] = "Henuz IR favorisi yok",
+    [Y_FAV_EKLENDI] = "* Favori: %s",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */

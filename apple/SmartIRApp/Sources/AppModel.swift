@@ -16,7 +16,7 @@ protocol IrLink: AnyObject {
     func hello() async throws -> HelloInfo
     func send(_ signal: IrSignal) async throws
     func listen(_ on: Bool) async throws
-    func writeFile(name: String, contents: Data) async throws
+    func writeFile(name: String, contents: Data, favorite: Bool) async throws -> String
     func disconnect()
 }
 
@@ -41,7 +41,10 @@ final class MockLink: IrLink {
             cb?(IrEvent(decoded: true, protocolName: "NEC", address: 4, command: 8, rawCount: 0))
         }
     }
-    func writeFile(name: String, contents: Data) async throws { try await Task.sleep(nanoseconds: 300_000_000) }
+    func writeFile(name: String, contents: Data, favorite: Bool) async throws -> String {
+        try await Task.sleep(nanoseconds: 300_000_000)
+        return name
+    }
     func disconnect() {}
 }
 #endif
@@ -85,6 +88,17 @@ extension TestKey {
     }
 }
 
+/// Telefonda saklanan favori kumanda: butun tuslar dahil, veritabanindan bagimsiz
+struct FavoriteRemote: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name: String
+    var category: String
+    var remote: IrRemote
+    var created = Date()
+
+    static func == (a: FavoriteRemote, b: FavoriteRemote) -> Bool { a.id == b.id && a.name == b.name }
+}
+
 enum LinkState: Equatable {
     case disconnected, connecting, connected(String), failed(String)
 }
@@ -121,6 +135,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var linkState: LinkState = .disconnected
     @Published var toast: String?
     @Published private(set) var lastEvent: IrEvent?
+    @Published private(set) var favorites: [FavoriteRemote] = []
 
     let link: IrLink
 
@@ -132,6 +147,7 @@ final class AppModel: ObservableObject {
         #endif
         category = DeviceCategory(rawValue: savedCategory) ?? .tv
         loadDatabase()
+        loadFavorites()
         link.onDisconnect = { [weak self] in
             Task { @MainActor in
                 guard let self, case .connected = self.linkState else { return }
@@ -188,15 +204,59 @@ final class AppModel: ObservableObject {
         do { try await link.listen(on) } catch { toast = friendly(error) }
     }
 
-    func save(_ remote: IrRemote, as name: String) async {
+    func save(_ remote: IrRemote, as name: String, flipperFavorite: Bool) async {
         let safe = IrFile.safeName(name)
         guard !safe.isEmpty else { toast = T("Invalid name", "Geçersiz ad"); return }
         do {
-            try await link.writeFile(name: safe, contents: Data(IrFile.text(for: remote).utf8))
-            toast = T("Saved: ", "Kaydedildi: ") + "infrared/\(safe).ir"
+            let ad = try await link.writeFile(name: safe, contents: Data(IrFile.text(for: remote).utf8),
+                                              favorite: flipperFavorite)
+            toast = (flipperFavorite ? T("Saved to Flipper favorites: ", "Flipper favorilerine kaydedildi: ")
+                                     : T("Saved: ", "Kaydedildi: ")) + "\(ad).ir"
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             toast = friendly(error)
         }
+    }
+
+    // MARK: - Favoriler (telefonda)
+
+    private var favoritesURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("favorites.json")
+    }
+
+    private func loadFavorites() {
+        guard let d = try? Data(contentsOf: favoritesURL),
+              let f = try? JSONDecoder().decode([FavoriteRemote].self, from: d) else { return }
+        favorites = f
+    }
+
+    private func storeFavorites() {
+        if let d = try? JSONEncoder().encode(favorites) { try? d.write(to: favoritesURL, options: .atomic) }
+    }
+
+    func favorite(for remote: IrRemote) -> FavoriteRemote? {
+        favorites.first { $0.remote.title == remote.title && $0.remote.buttons.count == remote.buttons.count }
+    }
+
+    func addFavorite(_ remote: IrRemote, name: String) {
+        guard favorite(for: remote) == nil else { return }
+        let ad = name.trimmingCharacters(in: .whitespaces)
+        favorites.insert(FavoriteRemote(name: ad.isEmpty ? remote.title : ad, category: category.rawValue, remote: remote), at: 0)
+        storeFavorites()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        toast = T("Added to favorites", "Favorilere eklendi")
+    }
+
+    func removeFavorite(_ f: FavoriteRemote) {
+        favorites.removeAll { $0.id == f.id }
+        storeFavorites()
+    }
+
+    func renameFavorite(_ f: FavoriteRemote, to name: String) {
+        guard let i = favorites.firstIndex(where: { $0.id == f.id }), !name.isEmpty else { return }
+        favorites[i].name = name
+        storeFavorites()
     }
 }

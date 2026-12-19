@@ -8,6 +8,7 @@ struct RemoteView: View {
     let remote: IrRemote
     let suggestedName: String
     @State private var saving = false
+    @State private var naming = false
     @State private var name = ""
     @State private var lastPressed: String?
 
@@ -99,6 +100,16 @@ struct RemoteView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ConnectionPill() }
+            ToolbarItem(placement: .topBarTrailing) {
+                let fav = model.favorite(for: remote)
+                Button {
+                    if let fav { model.removeFavorite(fav) } else { name = suggestedName; naming = true }
+                } label: {
+                    Image(systemName: fav == nil ? "star" : "star.fill")
+                        .foregroundStyle(fav == nil ? Color.primary : Color.yellow)
+                }
+                .accessibilityLabel(fav == nil ? T("Add to favorites", "Favorilere ekle") : T("Remove from favorites", "Favorilerden çıkar"))
+            }
         }
         .safeAreaInset(edge: .bottom) {
             Button {
@@ -116,12 +127,15 @@ struct RemoteView: View {
             .background(.bar)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: lastPressed)
-        .alert(T("Save to Flipper", "Flipper'a kaydet"), isPresented: $saving) {
-            TextField(T("Name", "Ad"), text: $name).autocorrectionDisabled().textInputAutocapitalization(.never)
-            Button(T("Save", "Kaydet")) { Task { await model.save(remote, as: name) } }
+        .sheet(isPresented: $saving) {
+            SaveSheet(remote: remote, name: name).presentationDetents([.medium])
+        }
+        .alert(T("Add to favorites", "Favorilere ekle"), isPresented: $naming) {
+            TextField(T("Name", "Ad"), text: $name)
+            Button(T("Add", "Ekle")) { model.addFavorite(remote, name: name) }
             Button(T("Cancel", "Vazgeç"), role: .cancel) {}
         } message: {
-            Text(T("It will appear in the Flipper's Infrared app.", "Flipper'ın Infrared uygulamasında görünecek."))
+            Text(T("Quick access from the home screen.", "Ana ekrandan hızlı erişim."))
         }
     }
 
@@ -209,5 +223,55 @@ struct RemoteView: View {
 
     private func renkTint(_ r: String) -> Color {
         switch r { case "Red": return .red; case "Green": return .green; case "Yellow": return .yellow; default: return .blue }
+    }
+}
+
+
+/// Flipper'a kaydetme sayfasi: ad + Flipper favorilerine ekle
+struct SaveSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let remote: IrRemote
+    @State var name: String
+    @State private var flipperFavorite = true
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(T("Name", "Ad"), text: $name)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                } footer: {
+                    Text("/ext/infrared/\(IrFile.safeName(name)).ir")
+                }
+                Section {
+                    Toggle(isOn: $flipperFavorite) {
+                        Label(T("Add to Flipper favorites", "Flipper favorilerine ekle"), systemImage: "star.fill")
+                    }
+                } footer: {
+                    Text(T("Shows up in the Flipper's Archive → Favorites and in Smart IR Remote → Favorites.",
+                           "Flipper'da Arşiv → Favoriler'de ve Smart IR Remote → Favoriler'de görünür."))
+                }
+            }
+            .navigationTitle(T("Save to Flipper", "Flipper'a kaydet"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(T("Cancel", "Vazgeç")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy { ProgressView() } else {
+                        Button(T("Save", "Kaydet")) {
+                            busy = true
+                            Task {
+                                await model.save(remote, as: name, flipperFavorite: flipperFavorite)
+                                busy = false
+                                dismiss()
+                            }
+                        }
+                        .disabled(IrFile.safeName(name).isEmpty)
+                    }
+                }
+            }
+        }
     }
 }
