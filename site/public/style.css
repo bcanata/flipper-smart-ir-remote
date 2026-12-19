@@ -51,8 +51,8 @@ html[data-lang="en"] .langs [data-set="en"], html[data-lang="tr"] .langs [data-s
   position: absolute; width: 250px; border-radius: 34px; border: 8px solid #111;
   box-shadow: 0 30px 60px rgba(0, 0, 0, .18);
 }
-.phones img:first-child { left: 0; top: 40px; transform: rotate(-4deg); }
-.phones img:last-child { right: 0; top: 0; transform: rotate(3deg); }
+.phones img:nth-of-type(odd) { left: 0; top: 40px; transform: rotate(-4deg); }
+.phones img:nth-of-type(even) { right: 0; top: 0; transform: rotate(3deg); }
 
 section { padding: 56px 0; border-top: 1px solid var(--line); }
 section h2 { font-size: 30px; letter-spacing: -0.01em; margin: 0 0 24px; }
