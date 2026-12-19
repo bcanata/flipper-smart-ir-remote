@@ -40,12 +40,44 @@ can use in the stock Infrared app.
   missing from the database, and add them to the remote.
 - **Raw-only remotes are not lost**: captures that Flipper cannot decode are kept as raw sets,
   grouped by protocol + address where the protocol could be identified, and scanned last.
+- **Favorites**: "★ Add to favorites" saves the remote as `.ir` and adds it to the Flipper's own
+  favorites (`/ext/favorites.txt`, shared with Archive → Favorites). The app's *Favorites* menu lists
+  them and opens any favorite `.ir` (parsed and raw keys) as a remote.
+- **Phone link (BLE)**: an opt-in mode that turns the Flipper into a thin IR bridge for the iPhone
+  companion app (see below). It advertises as `SmartIR <name>` with its own MAC and bonding keys, so
+  the phone's bond with the official Flipper app is untouched; leaving the screen restores the
+  default Bluetooth profile.
 - **English and Turkish UI** — switch with *Language* in the main menu; the choice is remembered
   (`/ext/apps_data/uni_ir/dil`). English is the default.
 - Encoders for protocols Flipper has no encoder for (**JVC, Sharp, Denon, Mitsubishi, Thomson**),
   so the explorer works on those families too. Definitions follow
   [IrpTransmogrifier](https://github.com/bengtmartensson/IrpTransmogrifier)'s `IrpProtocols.xml`; on
   730 of 738 real captures the encoder output decodes to identical bits (both frames).
+
+## iPhone companion app (`apple/`)
+
+iOS has no IR blaster, so the iPhone app does the thinking and the Flipper does the transmitting:
+the databases and all logic run on the phone (the same C reader/encoders compiled for iOS), and only
+"send this", "listen", and "write this file" go over Bluetooth ([protocol](docs/PROTOCOL.md)).
+
+| Home & favorites | Remote | Scan | Brands | Identify |
+|---|---|---|---|---|
+| ![](docs/ios/home.png) | ![](docs/ios/remote.png) | ![](docs/ios/scan.png) | ![](docs/ios/brands.png) | ![](docs/ios/identify.png) |
+
+- Connects automatically to a Flipper in *Phone link* mode (PIN confirmation on first pairing).
+- Device type tiles, brand list with search and A–Z index, scan with test keys, identify.
+- Remote screen laid out like a real remote (power/source/mute, D-pad, volume & channel rockers,
+  number pad, transport, colour and app keys, "More").
+- Favorites on the phone (stored with every key, independent of database updates) and
+  "Save to Flipper" with an optional *add to Flipper favorites*.
+- English / Turkish following the phone's language.
+
+Build (Xcode 26, iOS 17+): `cd apple/SmartIRApp && xcodegen generate`, open the project, set your
+signing team and run on a device (the simulator has no Bluetooth; it uses a built-in demo link).
+`swift test` runs the database tests and `swift run smartir all` exercises every protocol command
+from a Mac against a Flipper in Phone link mode.
+
+The app is not on the App Store. Note that the bundled databases include GPL-3.0 data (see below).
 
 ## Databases (`files/*.uir`)
 
@@ -116,6 +148,11 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
   tutan kodda **OK ("Bu!")**.
 - **Tanı:** Çalışan bir kumandanın tuşuna bas; aile doğrudan bulunur.
 - **Cihaz:** TV, ses sistemi, projeksiyon, uydu/kablo.
+- **Favoriler:** "★ Favorilere ekle" kumandayı `.ir` olarak kaydedip Flipper'ın favorilerine
+  (Arşiv → Favoriler ile ortak) ekler; uygulamadaki *Favoriler* menüsü bunları kumanda olarak açar.
+- **Telefon bağlantısı:** iPhone uygulaması Bluetooth ile bağlanır; veritabanı ve mantık telefonda,
+  Flipper yalnız gönderir/dinler/kaydeder. iPhone uygulamasında favoriler, gerçek kumanda düzeni,
+  marka listesi, tarama ve tanı vardır (`apple/`).
 - **Marka listesi:** Alfabetik; Sol/Sağ ile harf atlanır, OK ile yalnız o markanın kodları taranır.
 - **Kaydet:** `/ext/infrared/<ad>.ir`.
 - **Komut gezgini:** Bulunan adreste veritabanında olmayan komutları dene ve kumandaya ekle.
