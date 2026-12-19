@@ -1,0 +1,1061 @@
+/*
+ * Akilli IR Kumanda: evrensel kumandayi "kod ailesi" uzerinden calistirir.
+ *
+ *  Tara   : her ailenin test tusunu (Ses+, Mute ya da Power) sirayla gonderir.
+ *           Duraklatip bir onceki/sonraki koda adim adim donulur; tutan kod
+ *           secilince o ailenin (ve birlikte gectigi ailelerin) BUTUN tuslari
+ *           tam kumanda olarak acilir.
+ *  Tani   : calisan herhangi bir kumandanin tusuna basilir, sinyal cozulur,
+ *           aile dogrudan bulunur.
+ *  Marka  : setler listesinden elle secim.
+ *  Kumanda: tuslari gonder, /ext/infrared/<ad>.ir olarak kaydet (Flipper'in
+ *           kendi Infrared uygulamasinda acilir), komut gezgini ile ailenin
+ *           veritabaninda olmayan komutlarini elle dene ve ekle.
+ *
+ * Veritabani: files/tv.uir (tools/db_uret.py, Flipper-IRDB'den).
+ */
+#include <furi.h>
+#include <furi_hal.h>
+#include <gui/gui.h>
+#include <gui/view_dispatcher.h>
+#include <gui/elements.h>
+#include <gui/modules/menu.h>
+#include <gui/modules/submenu.h>
+#include <gui/modules/text_input.h>
+#include <notification/notification_messages.h>
+#include <storage/storage.h>
+#include <flipper_format/flipper_format.h>
+#include <infrared.h>
+#include <infrared_worker.h>
+#include <infrared_transmit.h>
+
+#include "uir_db.h"
+#include "uir_kod.h"
+#include "uni_ir_icons.h"
+
+#define SENTEZ_MAX 256
+
+#define DB_YOL       APP_ASSETS_PATH("tv.uir")
+#define KAYIT_DIZIN  EXT_PATH("infrared")
+#define MAX_TUS      96
+#define GECIKME_VARS 450
+#define GECIKME_MIN  150
+#define GECIKME_MAX  2000
+#define MENU_KAYDET  1000
+#define MENU_GEZGIN  1001
+
+typedef enum {
+    VMenu,
+    VTara,
+    VKumanda,
+    VSetler,
+    VTani,
+    VGezgin,
+    VAd,
+} ViewId;
+
+typedef enum {
+    MenuTara,
+    MenuTani,
+    MenuSetler,
+} MenuId;
+
+static const char* test_ad[3] = {"Power", "Mute", "Ses+"};
+
+typedef struct {
+    bool ham; /* true: ham_idx'teki ham sinyal (veritabanindan) */
+    uint16_t ham_idx;
+    uint8_t kod; /* UirKod: >0 ise addr/cmd bu protokolde; ham degilse uir_kod_uret ile uretilir */
+    InfraredProtocol proto;
+    uint32_t addr;
+    uint32_t cmd;
+    char ad[UIR_NAME_LEN];
+} Tus;
+
+#define LISTE_HAM 0x8000 /* tarama listesinde: ham set indeksi */
+
+typedef struct {
+    uint16_t pos; /* gonderilen sira, 0 tabanli; toplam = henuz yok */
+    uint16_t toplam;
+    bool calis;
+    bool bitti;
+    uint16_t gecikme;
+    uint8_t test;
+    bool secim; /* deneme tusu secim ekrani */
+    bool ham;
+    char set_ad[32];
+    char proto[UIR_PROTO_LEN];
+    uint32_t addr;
+    uint32_t cmd;
+} TaraModel;
+
+typedef struct {
+    bool var;
+    InfraredProtocol proto;
+    uint32_t addr;
+    uint32_t cmd;
+    int fam;
+    char set_ad[32];
+} TaniModel;
+
+typedef struct {
+    uint8_t kod; /* >0: Flipper disi protokol (uir_kod), proto kullanilmaz */
+    InfraredProtocol proto;
+    uint32_t addr;
+    uint32_t cmd;
+    uint32_t maske;
+    char bilinen[UIR_NAME_LEN];
+    uint8_t eklenen;
+} GezginModel;
+
+typedef enum {
+    TxGonder,
+    TxDur,
+} TxTur;
+
+typedef struct {
+    TxTur tur;
+    InfraredMessage m;
+    uint32_t* sure; /* doluysa ham gonderim; is bitince serbest birakilir */
+    uint16_t n;
+    uint32_t frek;
+    float duty;
+} TxIs;
+
+typedef struct {
+    Gui* gui;
+    ViewDispatcher* vd;
+    Menu* menu;
+    Submenu* kumanda;
+    Submenu* setler;
+    TextInput* ad_giris;
+    View* v_tara;
+    View* v_tani;
+    View* v_gezgin;
+    NotificationApp* notif;
+
+    Storage* storage;
+    File* db_dosya;
+    FuriMutex* db_mtx;
+    UirDb db;
+    InfraredProtocol* proto_enum;
+
+    FuriThread* tx;
+    FuriMessageQueue* tx_q;
+    FuriMutex* mtx;
+
+    /* tarama (mtx ile) */
+    uint16_t* liste;
+    uint16_t liste_say;
+    int32_t gonderilen;
+    bool tara_calis;
+    bool tara_secim;
+    uint16_t gecikme;
+    uint8_t test;
+
+    /* kumanda */
+    int16_t set_idx;
+    int16_t hamset_idx; /* >=0 ise acik kumanda ham settir */
+    int16_t gezgin_fam;
+    Tus tus[MAX_TUS];
+    uint16_t tus_say;
+    char kayit_ad[24];
+
+    InfraredWorker* rx;
+} App;
+
+/* ---------- veritabani ---------- */
+
+static bool db_oku(void* ctx, uint32_t off, void* buf, size_t len) {
+    App* a = ctx; /* GUI ve TX is parcaciklari ayni dosyayi okur */
+    furi_mutex_acquire(a->db_mtx, FuriWaitForever);
+    bool ok = storage_file_seek(a->db_dosya, off, true) &&
+              storage_file_read(a->db_dosya, buf, len) == len;
+    furi_mutex_release(a->db_mtx);
+    return ok;
+}
+
+static bool db_ac(App* a) {
+    a->db_dosya = storage_file_alloc(a->storage);
+    if(!storage_file_open(a->db_dosya, DB_YOL, FSAM_READ, FSOM_OPEN_EXISTING)) return false;
+    if(!uir_db_ac(&a->db, db_oku, a)) return false;
+    a->proto_enum = malloc(sizeof(InfraredProtocol) * a->db.h.n_proto);
+    for(uint16_t i = 0; i < a->db.h.n_proto; i++)
+        a->proto_enum[i] = infrared_get_protocol_by_name(a->db.proto[i]);
+    return true;
+}
+
+static bool fam_gecerli(App* a, const UirFam* f) {
+    return f->proto < a->db.h.n_proto && infrared_is_protocol_valid(a->proto_enum[f->proto]);
+}
+
+/* ---------- gonderim ---------- */
+
+static void tx_gonder_simdi(App* a, TxIs* is) {
+    if(is->sure) {
+        infrared_send_raw_ext(is->sure, is->n, true, is->frek, is->duty);
+        free(is->sure);
+        is->sure = NULL;
+    } else {
+        size_t tekrar = infrared_get_protocol_min_repeat_count(is->m.protocol);
+        infrared_send(&is->m, tekrar < 1 ? 1 : (int)tekrar);
+    }
+    notification_message(a->notif, &sequence_blink_magenta_10);
+}
+
+static void tx_kuyruk_ham(App* a, uint16_t ham_idx);
+static void tx_kuyruk(App* a, InfraredProtocol p, uint32_t addr, uint32_t cmd);
+
+static void tx_kuyruk_kod(App* a, uint8_t kod, uint32_t addr, uint32_t cmd) {
+    TxIs is = {.tur = TxGonder, .frek = uir_kod_frekans(kod), .duty = 0.33f};
+    is.sure = malloc(sizeof(uint32_t) * SENTEZ_MAX);
+    is.n = uir_kod_uret(kod, (uint16_t)addr, (uint16_t)cmd, is.sure, SENTEZ_MAX);
+    if(!is.n || furi_message_queue_put(a->tx_q, &is, 0) != FuriStatusOk) free(is.sure);
+}
+
+static void tus_gonder(App* a, const Tus* t) {
+    if(t->ham)
+        tx_kuyruk_ham(a, t->ham_idx);
+    else if(t->kod)
+        tx_kuyruk_kod(a, t->kod, t->addr, t->cmd);
+    else
+        tx_kuyruk(a, t->proto, t->addr, t->cmd);
+}
+
+static void tx_kuyruk_ham(App* a, uint16_t ham_idx) {
+    UirHam h;
+    if(!uir_db_ham(&a->db, ham_idx, &h) || h.n == 0) return;
+    TxIs is = {.tur = TxGonder, .n = h.n, .frek = h.frekans, .duty = h.duty};
+    is.sure = malloc(sizeof(uint32_t) * h.n);
+    if(!uir_db_ham_sureler(&a->db, &h, is.sure) ||
+       furi_message_queue_put(a->tx_q, &is, 0) != FuriStatusOk)
+        free(is.sure);
+}
+
+static void tx_kuyruk(App* a, InfraredProtocol p, uint32_t addr, uint32_t cmd) {
+    TxIs is = {.tur = TxGonder, .m = {.protocol = p, .address = addr, .command = cmd, .repeat = false}};
+    furi_message_queue_put(a->tx_q, &is, 0);
+}
+
+static uint8_t test_bit_sira(uint8_t test) {
+    return test; /* 0 power, 1 mute, 2 vol_up: UirFam.test_cmd sirasi */
+}
+
+static void tara_model_guncelle(App* a) {
+    /* mtx tutulurken cagrilir */
+    int32_t g = a->gonderilen;
+    uint16_t l = (g >= 0 && g < a->liste_say) ? a->liste[g] : 0xFFFF;
+    const UirFam* f = (l != 0xFFFF && !(l & LISTE_HAM)) ? &a->db.fam[l] : NULL;
+    const UirHamSet* hs = (l != 0xFFFF && (l & LISTE_HAM)) ? &a->db.hamset[l & ~LISTE_HAM] : NULL;
+    with_view_model(
+        a->v_tara,
+        TaraModel * m,
+        {
+            m->pos = g < 0 ? 0 : (uint16_t)g;
+            m->toplam = a->liste_say;
+            m->calis = a->tara_calis;
+            m->bitti = !a->tara_calis && a->liste_say && g == a->liste_say - 1;
+            m->gecikme = a->gecikme;
+            m->test = a->test;
+            m->secim = a->tara_secim;
+            m->ham = hs != NULL;
+            if(hs) {
+                strlcpy(m->set_ad, hs->ad, sizeof(m->set_ad));
+                strlcpy(m->proto, "HAM", sizeof(m->proto));
+                m->addr = 0;
+                m->cmd = 0;
+            } else if(f) {
+                strlcpy(m->set_ad, a->db.set[f->set].ad, sizeof(m->set_ad));
+                strlcpy(m->proto, a->db.proto[f->proto], sizeof(m->proto));
+                m->addr = f->address;
+                m->cmd = f->test_cmd[test_bit_sira(a->test)];
+            } else {
+                m->set_ad[0] = 0;
+                m->proto[0] = 0;
+            }
+        },
+        true);
+}
+
+/* sira g'deki ailenin test kodunu kuyruga koyar (mtx tutulurken) */
+static void tara_gonder(App* a, int32_t g) {
+    if(g < 0 || g >= a->liste_say) return;
+    a->gonderilen = g;
+    uint16_t l = a->liste[g];
+    if(l & LISTE_HAM) {
+        tx_kuyruk_ham(a, a->db.hamset[l & ~LISTE_HAM].test[a->test]);
+    } else {
+        const UirFam* f = &a->db.fam[l];
+        tx_kuyruk(a, a->proto_enum[f->proto], f->address, f->test_cmd[test_bit_sira(a->test)]);
+    }
+    tara_model_guncelle(a);
+}
+
+static int32_t tx_dongu(void* ctx) {
+    App* a = ctx;
+    TxIs is;
+    while(true) {
+        furi_mutex_acquire(a->mtx, FuriWaitForever);
+        uint32_t bekle = a->tara_calis ? a->gecikme : 250;
+        furi_mutex_release(a->mtx);
+
+        if(furi_message_queue_get(a->tx_q, &is, bekle) == FuriStatusOk) {
+            if(is.tur == TxDur) break;
+            tx_gonder_simdi(a, &is);
+            continue;
+        }
+        furi_mutex_acquire(a->mtx, FuriWaitForever);
+        if(a->tara_calis) {
+            int32_t s = a->gonderilen + 1;
+            if(s >= a->liste_say) {
+                a->tara_calis = false;
+                tara_model_guncelle(a);
+                notification_message(a->notif, &sequence_double_vibro);
+            } else {
+                tara_gonder(a, s);
+            }
+        }
+        furi_mutex_release(a->mtx);
+    }
+    return 0;
+}
+
+/* ---------- kumanda ---------- */
+
+static void kumanda_submenu_cb(void* ctx, uint32_t idx);
+
+static bool tus_var(App* a, const char* ad) {
+    for(uint16_t i = 0; i < a->tus_say; i++)
+        if(strcmp(a->tus[i].ad, ad) == 0) return true;
+    return false;
+}
+
+static void kumanda_menu_kur(App* a) {
+    submenu_reset(a->kumanda);
+    submenu_set_header(
+        a->kumanda,
+        a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad :
+        a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
+                             "Bilinmeyen");
+    submenu_add_item(a->kumanda, "[ Kaydet ]", MENU_KAYDET, kumanda_submenu_cb, a);
+    if(a->hamset_idx < 0 || a->db.hamset[a->hamset_idx].kod)
+        submenu_add_item(a->kumanda, "[ Komut gezgini ]", MENU_GEZGIN, kumanda_submenu_cb, a);
+    for(uint16_t i = 0; i < a->tus_say; i++)
+        submenu_add_item(a->kumanda, a->tus[i].ad, i, kumanda_submenu_cb, a);
+}
+
+/* setin butun ailelerinden adli tuslari toplar; ayni ad bir kez */
+/* ham set: kaynak dosyanin adli ham tuslari */
+static void kumanda_ac_ham(App* a, int16_t hs_idx) {
+    const UirHamSet* hs = &a->db.hamset[hs_idx];
+    a->hamset_idx = hs_idx;
+    a->set_idx = -1;
+    a->gezgin_fam = -1;
+    a->tus_say = 0;
+    for(uint16_t j = 0; j < hs->ham_count && a->tus_say < MAX_TUS; j++) {
+        UirHam h;
+        if(!uir_db_ham(&a->db, hs->ham_first + j, &h)) continue;
+        const char* ad = uir_db_ad(&a->db, h.ad);
+        if(!ad || tus_var(a, ad)) continue;
+        Tus* t = &a->tus[a->tus_say++];
+        memset(t, 0, sizeof(*t));
+        t->ham = true;
+        t->ham_idx = hs->ham_first + j;
+        if(hs->kod) {
+            t->kod = hs->kod;
+            t->addr = hs->adres;
+            t->cmd = h.komut;
+        }
+        strlcpy(t->ad, ad, sizeof(t->ad));
+    }
+    kumanda_menu_kur(a);
+    view_dispatcher_switch_to_view(a->vd, VKumanda);
+}
+
+static void kumanda_ac(App* a, int16_t set_idx, int16_t gezgin_fam) {
+    a->hamset_idx = -1;
+    a->set_idx = set_idx;
+    a->tus_say = 0;
+    a->gezgin_fam = gezgin_fam;
+    if(set_idx >= 0) {
+        const UirSet* s = &a->db.set[set_idx];
+        if(a->gezgin_fam < 0) a->gezgin_fam = s->fam_first;
+        for(uint16_t fi = s->fam_first; fi < s->fam_first + s->fam_count; fi++) {
+            const UirFam* f = &a->db.fam[fi];
+            if(!fam_gecerli(a, f)) continue;
+            UirCmd* c = malloc(sizeof(UirCmd) * f->cmd_count);
+            uint16_t n = uir_db_komutlar(&a->db, f, c, f->cmd_count);
+            for(uint16_t j = 0; j < n && a->tus_say < MAX_TUS; j++) {
+                const char* ad = uir_db_ad(&a->db, c[j].ad);
+                if(!ad || tus_var(a, ad)) continue;
+                Tus* t = &a->tus[a->tus_say++];
+                memset(t, 0, sizeof(*t));
+                t->proto = a->proto_enum[f->proto];
+                t->addr = f->address;
+                t->cmd = c[j].command;
+                strlcpy(t->ad, ad, sizeof(t->ad));
+            }
+            free(c);
+        }
+    }
+    kumanda_menu_kur(a);
+    view_dispatcher_switch_to_view(a->vd, VKumanda);
+}
+
+static void kayit_ad_oner(App* a) {
+    const char* s = a->hamset_idx >= 0 ? a->db.hamset[a->hamset_idx].ad + 2 /* "~ " */ :
+                    a->set_idx >= 0    ? a->db.set[a->set_idx].ad :
+                                         "Kumanda";
+    size_t j = 0;
+    for(size_t i = 0; s[i] && s[i] != '/' && j < 15; i++) {
+        char c = s[i];
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+            a->kayit_ad[j++] = c;
+    }
+    a->kayit_ad[j] = 0;
+    if(j == 0) strlcpy(a->kayit_ad, "Kumanda", sizeof(a->kayit_ad));
+    strlcat(a->kayit_ad, "_bulunan", sizeof(a->kayit_ad));
+}
+
+static bool kumanda_kaydet(App* a, const char* ad) {
+    storage_simply_mkdir(a->storage, KAYIT_DIZIN);
+    FuriString* yol = furi_string_alloc_printf("%s/%s.ir", KAYIT_DIZIN, ad);
+    for(int n = 2; storage_file_exists(a->storage, furi_string_get_cstr(yol)) && n < 100; n++)
+        furi_string_printf(yol, "%s/%s_%d.ir", KAYIT_DIZIN, ad, n);
+
+    FlipperFormat* ff = flipper_format_file_alloc(a->storage);
+    bool ok = flipper_format_file_open_new(ff, furi_string_get_cstr(yol)) &&
+              flipper_format_write_header_cstr(ff, "IR signals file", 1);
+    for(uint16_t i = 0; ok && i < a->tus_say; i++) {
+        const Tus* t = &a->tus[i];
+        if(t->ham || t->kod) {
+            UirHam h = {0};
+            uint32_t* sure = NULL;
+            if(t->ham) {
+                ok = uir_db_ham(&a->db, t->ham_idx, &h);
+                sure = ok ? malloc(sizeof(uint32_t) * h.n) : NULL;
+                ok = ok && uir_db_ham_sureler(&a->db, &h, sure);
+            } else {
+                sure = malloc(sizeof(uint32_t) * SENTEZ_MAX);
+                h.n = uir_kod_uret(t->kod, (uint16_t)t->addr, (uint16_t)t->cmd, sure, SENTEZ_MAX);
+                h.frekans = uir_kod_frekans(t->kod);
+                h.duty = 0.33f;
+                ok = h.n > 0;
+            }
+            ok = ok &&
+                 flipper_format_write_comment_cstr(ff, "") &&
+                 flipper_format_write_string_cstr(ff, "name", t->ad) &&
+                 flipper_format_write_string_cstr(ff, "type", "raw") &&
+                 flipper_format_write_uint32(ff, "frequency", &h.frekans, 1) &&
+                 flipper_format_write_float(ff, "duty_cycle", &h.duty, 1) &&
+                 flipper_format_write_uint32(ff, "data", sure, h.n);
+            free(sure);
+            continue;
+        }
+        uint8_t addr[4], cmd[4];
+        memcpy(addr, &t->addr, 4);
+        memcpy(cmd, &t->cmd, 4);
+        ok = flipper_format_write_comment_cstr(ff, "") &&
+             flipper_format_write_string_cstr(ff, "name", t->ad) &&
+             flipper_format_write_string_cstr(ff, "type", "parsed") &&
+             flipper_format_write_string_cstr(ff, "protocol", infrared_get_protocol_name(t->proto)) &&
+             flipper_format_write_hex(ff, "address", addr, 4) &&
+             flipper_format_write_hex(ff, "command", cmd, 4);
+    }
+    flipper_format_file_close(ff);
+    flipper_format_free(ff);
+    if(ok) {
+        const char* y = furi_string_get_cstr(yol);
+        const char* kisa = strrchr(y, '/');
+        static char baslik[40];
+        snprintf(baslik, sizeof(baslik), "Kaydedildi: %s", kisa ? kisa + 1 : y);
+        submenu_set_header(a->kumanda, baslik);
+    }
+    furi_string_free(yol);
+    return ok;
+}
+
+static void ad_giris_cb(void* ctx) {
+    App* a = ctx;
+    bool ok = kumanda_kaydet(a, a->kayit_ad);
+    notification_message(a->notif, ok ? &sequence_success : &sequence_error);
+    if(!ok) submenu_set_header(a->kumanda, "Kayit HATASI");
+    view_dispatcher_switch_to_view(a->vd, VKumanda);
+}
+
+static void gezgin_ac(App* a);
+
+static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
+    App* a = ctx;
+    if(idx == MENU_KAYDET) {
+        if(a->tus_say == 0) {
+            notification_message(a->notif, &sequence_error);
+            return;
+        }
+        kayit_ad_oner(a);
+        text_input_set_header_text(a->ad_giris, "Dosya adi (/ext/infrared)");
+        text_input_set_result_callback(
+            a->ad_giris, ad_giris_cb, a, a->kayit_ad, sizeof(a->kayit_ad), false);
+        view_dispatcher_switch_to_view(a->vd, VAd);
+    } else if(idx == MENU_GEZGIN) {
+        if(a->hamset_idx >= 0 && !a->db.hamset[a->hamset_idx].kod) {
+            notification_message(a->notif, &sequence_error); /* protokolu bilinmeyen ham set */
+            return;
+        }
+        gezgin_ac(a);
+    } else if(idx < a->tus_say) {
+        tus_gonder(a, &a->tus[idx]);
+    }
+}
+
+/* ---------- tarama ekrani ---------- */
+
+/* secim ekraninda Yukari/Asagi sirasi: Ses+, Mute, Power (UirFam.test_cmd indeksleri) */
+static const uint8_t test_sira[3] = {2, 1, 0};
+static const Icon* test_ikon(uint8_t test) {
+    return test == 2 ? &I_ses_10x10 : test == 1 ? &I_mute_10x10 : &I_power_10x10;
+}
+
+/* menuden: once deneme tusu secilir */
+static void tara_ac(App* a) {
+    furi_mutex_acquire(a->mtx, FuriWaitForever);
+    a->tara_calis = false;
+    a->liste_say = 0;
+    a->gonderilen = -1;
+    a->tara_secim = true;
+    tara_model_guncelle(a);
+    furi_mutex_release(a->mtx);
+    view_dispatcher_switch_to_view(a->vd, VTara);
+}
+
+/* mtx tutulurken */
+static void tara_baslat(App* a) {
+    uint8_t bit = 1 << a->test;
+    a->liste_say = 0;
+    for(uint16_t i = 0; i < a->db.h.n_fam; i++) {
+        const UirFam* f = &a->db.fam[i];
+        if((f->test_mask & bit) && fam_gecerli(a, f)) a->liste[a->liste_say++] = i;
+    }
+    /* cozulemeyen ham sinyaller en sonda */
+    for(uint16_t i = 0; i < a->db.h.n_hamset; i++)
+        if(a->db.hamset[i].tara & bit) a->liste[a->liste_say++] = LISTE_HAM | i;
+    a->gonderilen = -1;
+    a->tara_secim = false;
+    a->tara_calis = a->liste_say > 0;
+}
+
+static void tara_ciz(Canvas* c, void* model) {
+    TaraModel* m = model;
+    char s[48];
+    canvas_clear(c);
+
+    if(m->secim) {
+        canvas_set_font(c, FontPrimary);
+        canvas_draw_str(c, 0, 10, "Deneme tusu");
+        canvas_set_font(c, FontSecondary);
+        static const char* aciklama[3] = {"TV kapaliyken", "TV acikken", "TV acikken"};
+        for(uint8_t i = 0; i < 3; i++) {
+            uint8_t t = test_sira[i];
+            int y = 14 + i * 12;
+            if(t == m->test) {
+                canvas_draw_rbox(c, 0, y, 128, 12, 2);
+                canvas_set_color(c, ColorWhite);
+            }
+            canvas_draw_icon(c, 3, y + 1, test_ikon(t));
+            canvas_draw_str(c, 17, y + 10, test_ad[t]);
+            canvas_draw_str_aligned(c, 124, y + 2, AlignRight, AlignTop, aciklama[t]);
+            canvas_set_color(c, ColorBlack);
+        }
+        elements_button_center(c, "Basla");
+        return;
+    }
+
+    canvas_draw_icon(c, 0, 0, test_ikon(m->test));
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 14, 9, test_ad[m->test]);
+    canvas_set_font(c, FontSecondary);
+    snprintf(s, sizeof(s), "%u / %u", m->toplam ? m->pos + 1 : 0, m->toplam);
+    canvas_draw_str_aligned(c, 127, 1, AlignRight, AlignTop, s);
+
+    FuriString* ad = furi_string_alloc_set(m->set_ad[0] ? m->set_ad : "-");
+    elements_string_fit_width(c, ad, 128);
+    canvas_draw_str(c, 0, 21, furi_string_get_cstr(ad));
+    furi_string_free(ad);
+    if(m->ham)
+        canvas_draw_str(c, 0, 30, "Ham sinyal");
+    else if(m->proto[0]) {
+        snprintf(s, sizeof(s), "%s  adres %lX  komut %lX", m->proto, (unsigned long)m->addr,
+                 (unsigned long)m->cmd);
+        canvas_draw_str(c, 0, 30, s);
+    }
+    elements_progress_bar(c, 0, 33, 128, m->toplam ? (float)(m->pos + 1) / m->toplam : 0);
+
+    if(m->calis) {
+        snprintf(s, sizeof(s), "Gonderiliyor, %u ms arayla", m->gecikme);
+        canvas_draw_str_aligned(c, 64, 44, AlignCenter, AlignTop, s);
+        elements_button_left(c, "Yavas");
+        elements_button_center(c, "Dur");
+        elements_button_right(c, "Hizli");
+    } else {
+        canvas_draw_str_aligned(
+            c, 64, 44, AlignCenter, AlignTop, m->bitti ? "Liste bitti  ^ tekrar" : "^ tekrar   v devam");
+        elements_button_left(c, "Onceki");
+        elements_button_center(c, "Bu!");
+        elements_button_right(c, "Sonraki");
+    }
+}
+
+static bool tara_giris(InputEvent* e, void* ctx) {
+    App* a = ctx;
+    bool kisa = e->type == InputTypeShort;
+    bool tekrar = kisa || e->type == InputTypeRepeat;
+    if(e->key == InputKeyBack) {
+        if(!kisa) return true;
+        furi_mutex_acquire(a->mtx, FuriWaitForever);
+        a->tara_calis = false;
+        furi_mutex_release(a->mtx);
+        view_dispatcher_switch_to_view(a->vd, VMenu);
+        return true;
+    }
+    furi_mutex_acquire(a->mtx, FuriWaitForever);
+    int16_t ac_set = -1, ac_fam = -1, ac_ham = -1;
+    if(a->tara_secim) {
+        uint8_t i = 0;
+        while(test_sira[i] != a->test) i++;
+        if(e->key == InputKeyUp && kisa) a->test = test_sira[(i + 2) % 3];
+        if(e->key == InputKeyDown && kisa) a->test = test_sira[(i + 1) % 3];
+        if(e->key == InputKeyOk && kisa) tara_baslat(a);
+    } else if(a->tara_calis) {
+        if(e->key == InputKeyOk && kisa) {
+            a->tara_calis = false;
+        } else if((e->key == InputKeyLeft || e->key == InputKeyRight) && tekrar) {
+            /* Sol: yavas (gecikme artar), Sag: hizli */
+            int g = a->gecikme + (e->key == InputKeyLeft ? 50 : -50);
+            if(g >= GECIKME_MIN && g <= GECIKME_MAX) a->gecikme = (uint16_t)g;
+        }
+    } else {
+        if(e->key == InputKeyOk && kisa && a->gonderilen >= 0) {
+            uint16_t l = a->liste[a->gonderilen];
+            if(l & LISTE_HAM) {
+                ac_ham = (int16_t)(l & ~LISTE_HAM);
+            } else {
+                ac_fam = (int16_t)l;
+                ac_set = a->db.fam[ac_fam].set;
+            }
+        } else if(e->key == InputKeyDown && kisa && a->gonderilen < a->liste_say - 1) {
+            a->tara_calis = true;
+        } else if(e->key == InputKeyLeft && tekrar) {
+            tara_gonder(a, a->gonderilen > 0 ? a->gonderilen - 1 : 0);
+        } else if(e->key == InputKeyRight && tekrar) {
+            tara_gonder(a, a->gonderilen + 1);
+        } else if(e->key == InputKeyUp && kisa) {
+            tara_gonder(a, a->gonderilen < 0 ? 0 : a->gonderilen);
+        }
+    }
+    tara_model_guncelle(a);
+    furi_mutex_release(a->mtx);
+    if(ac_set >= 0) {
+        notification_message(a->notif, &sequence_success);
+        kumanda_ac(a, ac_set, ac_fam);
+    } else if(ac_ham >= 0) {
+        notification_message(a->notif, &sequence_success);
+        kumanda_ac_ham(a, ac_ham);
+    }
+    return true;
+}
+
+/* ---------- tani ekrani ---------- */
+
+static void tani_rx_cb(void* ctx, InfraredWorkerSignal* sig) {
+    App* a = ctx;
+    if(!infrared_worker_signal_is_decoded(sig)) return;
+    const InfraredMessage* m = infrared_worker_get_decoded_signal(sig);
+    int fam = uir_db_aile_bul(&a->db, infrared_get_protocol_name(m->protocol), m->address);
+    with_view_model(
+        a->v_tani,
+        TaniModel * t,
+        {
+            t->var = true;
+            t->proto = m->protocol;
+            t->addr = m->address;
+            t->cmd = m->command;
+            t->fam = fam;
+            strlcpy(t->set_ad, fam >= 0 ? a->db.set[a->db.fam[fam].set].ad : "", sizeof(t->set_ad));
+        },
+        true);
+    notification_message(a->notif, &sequence_single_vibro);
+}
+
+static void tani_baslat(App* a) {
+    with_view_model(a->v_tani, TaniModel * t, { t->var = false; }, true);
+    a->rx = infrared_worker_alloc();
+    infrared_worker_rx_enable_signal_decoding(a->rx, true);
+    infrared_worker_rx_enable_blink_on_receiving(a->rx, true);
+    infrared_worker_rx_set_received_signal_callback(a->rx, tani_rx_cb, a);
+    infrared_worker_rx_start(a->rx);
+    view_dispatcher_switch_to_view(a->vd, VTani);
+}
+
+static void tani_durdur(App* a) {
+    if(!a->rx) return;
+    infrared_worker_rx_stop(a->rx);
+    infrared_worker_free(a->rx);
+    a->rx = NULL;
+}
+
+static void tani_ciz(Canvas* c, void* model) {
+    TaniModel* t = model;
+    char s[48];
+    canvas_clear(c);
+    canvas_draw_icon(c, 0, 0, &I_tani_14x14);
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 18, 11, "Tani");
+    canvas_set_font(c, FontSecondary);
+    if(!t->var) {
+        elements_multiline_text_aligned(
+            c, 64, 22, AlignCenter, AlignTop, "Calisan bir kumandayi\nFlipper'a dogrultup\nbir tusa bas");
+        return;
+    }
+    snprintf(s, sizeof(s), "%s  adres %lX  komut %lX", infrared_get_protocol_name(t->proto),
+             (unsigned long)t->addr, (unsigned long)t->cmd);
+    canvas_draw_str(c, 0, 25, s);
+    if(t->fam >= 0) {
+        canvas_set_font(c, FontPrimary);
+        canvas_draw_str(c, 0, 38, "Bulundu");
+        canvas_set_font(c, FontSecondary);
+        FuriString* ad = furi_string_alloc_set(t->set_ad);
+        elements_string_fit_width(c, ad, 128);
+        canvas_draw_str(c, 0, 48, furi_string_get_cstr(ad));
+        furi_string_free(ad);
+        elements_button_center(c, "Kumanda");
+    } else {
+        canvas_draw_str(c, 0, 38, "Veritabaninda yok");
+        elements_button_center(c, "Gezgin");
+    }
+}
+
+static bool tani_giris(InputEvent* e, void* ctx) {
+    App* a = ctx;
+    if(e->type != InputTypeShort) return true;
+    if(e->key == InputKeyBack) {
+        tani_durdur(a);
+        view_dispatcher_switch_to_view(a->vd, VMenu);
+    } else if(e->key == InputKeyOk) {
+        TaniModel t;
+        with_view_model(a->v_tani, TaniModel * m, { t = *m; }, false);
+        if(!t.var) return true;
+        tani_durdur(a);
+        if(t.fam >= 0) {
+            kumanda_ac(a, a->db.fam[t.fam].set, (int16_t)t.fam);
+        } else {
+            /* veritabaninda olmayan aile: bos kumanda + gezgin bu adreste */
+            a->set_idx = -1;
+            a->hamset_idx = -1;
+            a->tus_say = 0;
+            a->gezgin_fam = -1;
+            kumanda_menu_kur(a);
+            with_view_model(
+                a->v_gezgin,
+                GezginModel * g,
+                {
+                    g->kod = 0;
+                    g->proto = t.proto;
+                    g->addr = t.addr;
+                    g->cmd = t.cmd;
+                },
+                false);
+            gezgin_ac(a);
+        }
+    }
+    return true;
+}
+
+/* ---------- komut gezgini ---------- */
+
+static void gezgin_bilinen(App* a, GezginModel* g) {
+    g->bilinen[0] = 0;
+    for(uint16_t i = 0; i < a->tus_say; i++) {
+        const Tus* t = &a->tus[i];
+        bool ayni = g->kod ? (t->kod == g->kod) : (!t->ham && !t->kod && t->proto == g->proto);
+        if(ayni && t->addr == g->addr && t->cmd == g->cmd) {
+            strlcpy(g->bilinen, t->ad, sizeof(g->bilinen));
+            return;
+        }
+    }
+}
+
+static void gezgin_ac(App* a) {
+    with_view_model(
+        a->v_gezgin,
+        GezginModel * g,
+        {
+            if(a->hamset_idx >= 0 && a->db.hamset[a->hamset_idx].kod) {
+                g->kod = a->db.hamset[a->hamset_idx].kod;
+                g->addr = a->db.hamset[a->hamset_idx].adres;
+                g->cmd = 0;
+            } else if(a->gezgin_fam >= 0) {
+                const UirFam* f = &a->db.fam[a->gezgin_fam];
+                g->kod = 0;
+                g->proto = a->proto_enum[f->proto];
+                g->addr = f->address;
+                g->cmd = 0;
+            }
+            uint8_t bit = g->kod ? uir_kod_komut_bit(g->kod) :
+                                   infrared_get_protocol_command_length(g->proto);
+            g->maske = bit >= 32 ? 0xFFFFFFFF : ((1UL << bit) - 1);
+            g->cmd &= g->maske;
+            g->eklenen = 0;
+            gezgin_bilinen(a, g);
+        },
+        true);
+    view_dispatcher_switch_to_view(a->vd, VGezgin);
+}
+
+static void gezgin_ciz(Canvas* c, void* model) {
+    GezginModel* g = model;
+    char s[48];
+    canvas_clear(c);
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 0, 10, "Komut gezgini");
+    canvas_set_font(c, FontSecondary);
+    snprintf(s, sizeof(s), "%s  adres %lX",
+             g->kod ? uir_kod_ad(g->kod) : infrared_get_protocol_name(g->proto),
+             (unsigned long)g->addr);
+    canvas_draw_str(c, 0, 22, s);
+    canvas_set_font(c, FontPrimary); /* FontBigNumbers A-F icermez */
+    snprintf(s, sizeof(s), "0x%02lX", (unsigned long)g->cmd);
+    canvas_draw_str(c, 0, 40, s);
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str(c, 60, 34, g->bilinen[0] ? g->bilinen : "(adsiz)");
+    if(g->eklenen) {
+        snprintf(s, sizeof(s), "+%u eklendi", g->eklenen);
+        canvas_draw_str(c, 60, 44, s);
+    }
+    canvas_draw_str_aligned(c, 64, 44, AlignCenter, AlignTop, "^ v: +-1   OK uzun: ekle");
+    elements_button_left(c, "-16");
+    elements_button_center(c, "Gonder");
+    elements_button_right(c, "+16");
+}
+
+static bool gezgin_giris(InputEvent* e, void* ctx) {
+    App* a = ctx;
+    bool kisa = e->type == InputTypeShort;
+    bool tekrar = kisa || e->type == InputTypeRepeat;
+    if(e->key == InputKeyBack) {
+        if(kisa) {
+            kumanda_menu_kur(a);
+            view_dispatcher_switch_to_view(a->vd, VKumanda);
+        }
+        return true;
+    }
+    GezginModel g;
+    with_view_model(a->v_gezgin, GezginModel * m, { g = *m; }, false);
+    int32_t d = 0;
+    if(tekrar && e->key == InputKeyUp) d = 1;
+    if(tekrar && e->key == InputKeyDown) d = -1;
+    if(tekrar && e->key == InputKeyRight) d = 16;
+    if(tekrar && e->key == InputKeyLeft) d = -16;
+    if(d) {
+        g.cmd = (g.cmd + (uint32_t)d) & g.maske;
+        gezgin_bilinen(a, &g);
+    } else if(e->key == InputKeyOk && kisa) {
+        if(g.kod)
+            tx_kuyruk_kod(a, g.kod, g.addr, g.cmd);
+        else
+            tx_kuyruk(a, g.proto, g.addr, g.cmd);
+    } else if(e->key == InputKeyOk && e->type == InputTypeLong) {
+        if(a->tus_say < MAX_TUS && !g.bilinen[0]) {
+            Tus* t = &a->tus[a->tus_say++];
+            memset(t, 0, sizeof(*t));
+            t->kod = g.kod;
+            t->proto = g.proto;
+            t->addr = g.addr;
+            t->cmd = g.cmd;
+            snprintf(t->ad, sizeof(t->ad), "Ozel_%02lX", (unsigned long)(g.cmd & 0xFFFF));
+            g.eklenen++;
+            gezgin_bilinen(a, &g);
+            notification_message(a->notif, &sequence_single_vibro);
+        } else {
+            notification_message(a->notif, &sequence_error);
+        }
+    }
+    with_view_model(a->v_gezgin, GezginModel * m, { *m = g; }, true);
+    return true;
+}
+
+/* ---------- menuler ---------- */
+
+static void setler_cb(void* ctx, uint32_t idx);
+
+static void setler_kur(App* a, bool dolu) {
+    submenu_reset(a->setler);
+    submenu_set_header(a->setler, "Marka / kod seti");
+    if(!dolu) return;
+    for(uint16_t i = 0; i < a->db.h.n_set; i++)
+        submenu_add_item(a->setler, a->db.set[i].ad, i, setler_cb, a);
+    for(uint16_t i = 0; i < a->db.h.n_hamset; i++)
+        submenu_add_item(a->setler, a->db.hamset[i].ad, LISTE_HAM | i, setler_cb, a);
+}
+
+static void setler_cb(void* ctx, uint32_t idx) {
+    App* a = ctx;
+    if(idx & LISTE_HAM)
+        kumanda_ac_ham(a, (int16_t)(idx & ~LISTE_HAM));
+    else
+        kumanda_ac(a, (int16_t)idx, -1);
+}
+
+static void menu_cb(void* ctx, uint32_t idx) {
+    App* a = ctx;
+    setler_kur(a, idx == MenuSetler);
+    switch(idx) {
+    case MenuTara:
+        tara_ac(a);
+        break;
+    case MenuTani:
+        tani_baslat(a);
+        break;
+    case MenuSetler:
+        view_dispatcher_switch_to_view(a->vd, VSetler);
+        break;
+    }
+}
+
+static uint32_t onceki_menu(void* ctx) {
+    UNUSED(ctx);
+    return VMenu;
+}
+
+static uint32_t onceki_kumanda(void* ctx) {
+    UNUSED(ctx);
+    return VKumanda;
+}
+
+static uint32_t onceki_yok(void* ctx) {
+    UNUSED(ctx);
+    return VIEW_NONE;
+}
+
+static bool gezinti_cb(void* ctx) {
+    App* a = ctx;
+    view_dispatcher_stop(a->vd);
+    return true;
+}
+
+static View* ozel_view(App* a, ViewDrawCallback ciz, ViewInputCallback giris, size_t model) {
+    View* v = view_alloc();
+    view_set_context(v, a);
+    view_allocate_model(v, ViewModelTypeLocking, model);
+    view_set_draw_callback(v, ciz);
+    view_set_input_callback(v, giris);
+    return v;
+}
+
+int32_t uni_ir_app(void* p) {
+    UNUSED(p);
+    App* a = malloc(sizeof(App));
+    memset(a, 0, sizeof(App));
+    a->gecikme = GECIKME_VARS;
+    a->test = 2; /* Ses+ */
+    a->set_idx = -1;
+    a->hamset_idx = -1;
+    a->gezgin_fam = -1;
+    a->db_mtx = furi_mutex_alloc(FuriMutexTypeNormal);
+    a->storage = furi_record_open(RECORD_STORAGE);
+    a->notif = furi_record_open(RECORD_NOTIFICATION);
+    a->gui = furi_record_open(RECORD_GUI);
+
+    if(!db_ac(a)) {
+        notification_message(a->notif, &sequence_error);
+        FURI_LOG_E("UniIR", "veritabani acilamadi: %s", DB_YOL);
+        storage_file_free(a->db_dosya);
+        furi_mutex_free(a->db_mtx);
+        furi_record_close(RECORD_GUI);
+        furi_record_close(RECORD_NOTIFICATION);
+        furi_record_close(RECORD_STORAGE);
+        free(a);
+        return 1;
+    }
+    a->liste = malloc(sizeof(uint16_t) * (a->db.h.n_fam + a->db.h.n_hamset));
+    a->mtx = furi_mutex_alloc(FuriMutexTypeNormal);
+    a->tx_q = furi_message_queue_alloc(8, sizeof(TxIs));
+
+    a->vd = view_dispatcher_alloc();
+    view_dispatcher_set_event_callback_context(a->vd, a);
+    view_dispatcher_set_navigation_event_callback(a->vd, gezinti_cb);
+    view_dispatcher_attach_to_gui(a->vd, a->gui, ViewDispatcherTypeFullscreen);
+
+    a->menu = menu_alloc();
+    menu_add_item(a->menu, "Tara", &I_tara_14x14, MenuTara, menu_cb, a);
+    menu_add_item(a->menu, "Tani (kumandadan)", &I_tani_14x14, MenuTani, menu_cb, a);
+    menu_add_item(a->menu, "Marka listesi", &I_liste_14x14, MenuSetler, menu_cb, a);
+    view_set_previous_callback(menu_get_view(a->menu), onceki_yok);
+    view_dispatcher_add_view(a->vd, VMenu, menu_get_view(a->menu));
+
+    a->setler = submenu_alloc(); /* ogeleri acilinca kurulur (bellek) */
+    view_set_previous_callback(submenu_get_view(a->setler), onceki_menu);
+    view_dispatcher_add_view(a->vd, VSetler, submenu_get_view(a->setler));
+
+    a->kumanda = submenu_alloc();
+    view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
+    view_dispatcher_add_view(a->vd, VKumanda, submenu_get_view(a->kumanda));
+
+    a->ad_giris = text_input_alloc();
+    view_set_previous_callback(text_input_get_view(a->ad_giris), onceki_kumanda);
+    view_dispatcher_add_view(a->vd, VAd, text_input_get_view(a->ad_giris));
+
+    a->v_tara = ozel_view(a, tara_ciz, tara_giris, sizeof(TaraModel));
+    view_dispatcher_add_view(a->vd, VTara, a->v_tara);
+    a->v_tani = ozel_view(a, tani_ciz, tani_giris, sizeof(TaniModel));
+    view_dispatcher_add_view(a->vd, VTani, a->v_tani);
+    a->v_gezgin = ozel_view(a, gezgin_ciz, gezgin_giris, sizeof(GezginModel));
+    view_dispatcher_add_view(a->vd, VGezgin, a->v_gezgin);
+
+    a->tx = furi_thread_alloc_ex("UniIrTx", 2048, tx_dongu, a);
+    furi_thread_start(a->tx);
+
+    view_dispatcher_switch_to_view(a->vd, VMenu);
+    view_dispatcher_run(a->vd);
+
+    /* kapanis */
+    tani_durdur(a);
+    furi_mutex_acquire(a->mtx, FuriWaitForever);
+    a->tara_calis = false;
+    furi_mutex_release(a->mtx);
+    TxIs dur = {.tur = TxDur};
+    furi_message_queue_put(a->tx_q, &dur, FuriWaitForever);
+    furi_thread_join(a->tx);
+    furi_thread_free(a->tx);
+    TxIs kalan;
+    while(furi_message_queue_get(a->tx_q, &kalan, 0) == FuriStatusOk) free(kalan.sure);
+
+    view_dispatcher_remove_view(a->vd, VMenu);
+    view_dispatcher_remove_view(a->vd, VSetler);
+    view_dispatcher_remove_view(a->vd, VKumanda);
+    view_dispatcher_remove_view(a->vd, VAd);
+    view_dispatcher_remove_view(a->vd, VTara);
+    view_dispatcher_remove_view(a->vd, VTani);
+    view_dispatcher_remove_view(a->vd, VGezgin);
+    menu_free(a->menu);
+    submenu_free(a->setler);
+    submenu_free(a->kumanda);
+    text_input_free(a->ad_giris);
+    view_free(a->v_tara);
+    view_free(a->v_tani);
+    view_free(a->v_gezgin);
+    view_dispatcher_free(a->vd);
+
+    uir_db_kapat(&a->db);
+    storage_file_close(a->db_dosya);
+    storage_file_free(a->db_dosya);
+    free(a->proto_enum);
+    free(a->liste);
+    furi_message_queue_free(a->tx_q);
+    furi_mutex_free(a->mtx);
+    furi_mutex_free(a->db_mtx);
+    furi_record_close(RECORD_GUI);
+    furi_record_close(RECORD_NOTIFICATION);
+    furi_record_close(RECORD_STORAGE);
+    free(a);
+    return 0;
+}

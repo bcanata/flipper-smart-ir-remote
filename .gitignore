@@ -1,0 +1,11 @@
+dist/
+.vscode/
+.ufbt/
+__pycache__/
+*.pyc
+tools/ham_coz/ham_coz
+test/db_test
+test/kod_test
+.DS_Store
+.cache/
+tools/.cache/

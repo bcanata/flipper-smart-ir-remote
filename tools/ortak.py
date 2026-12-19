@@ -1,0 +1,94 @@
+"""IRDB okuma ve tuş adı kanonikleştirme (analiz ve üretici ortak kullanır)."""
+import os
+import re
+
+KANON = {
+    "power": ["power", "pwr", "power_toggle", "on_off", "onoff", "power_on_off", "standby", "power_onoff"],
+    "power_on": ["power_on", "pwr_on", "on", "discrete_on"],
+    "power_off": ["power_off", "pwr_off", "off", "discrete_off"],
+    "mute": ["mute", "muting", "mute_toggle", "sound_off"],
+    "vol_up": ["vol_up", "volup", "vol+", "volume_up", "vol_plus", "volume+", "v+", "vol_inc"],
+    "vol_dn": ["vol_dn", "voldn", "vol-", "vol_down", "voldown", "volume_down", "vol_minus", "volume-", "v-", "vol_dec"],
+    "ch_next": ["ch_next", "ch+", "ch_up", "chup", "channel_up", "prog+", "p+", "ch_plus", "pg+", "channel+"],
+    "ch_prev": ["ch_prev", "ch-", "ch_dn", "ch_down", "chdn", "channel_down", "prog-", "p-", "ch_minus", "pg-", "channel-"],
+    "up": ["up", "arrow_up", "cursor_up", "nav_up"],
+    "down": ["down", "arrow_down", "cursor_down", "nav_down", "dn"],
+    "left": ["left", "arrow_left", "cursor_left", "nav_left"],
+    "right": ["right", "arrow_right", "cursor_right", "nav_right"],
+    "ok": ["ok", "enter", "select", "center", "confirm"],
+    "menu": ["menu", "setup", "settings"],
+    "back": ["back", "return", "ret", "previous", "prev"],
+    "exit": ["exit", "quit"],
+    "home": ["home", "smart", "smart_home", "smart_hub", "hub"],
+    "source": ["source", "input", "src", "av", "tv_av", "av_tv", "input_select", "inputs", "tv/av"],
+    "info": ["info", "display", "disp", "osd"],
+    "guide": ["guide", "epg"],
+    "text": ["text", "txt", "teletext", "ttx"],
+    "sleep": ["sleep", "timer"],
+    "play": ["play"],
+    "pause": ["pause"],
+    "stop": ["stop"],
+    "rewind": ["rewind", "rew", "rw"],
+    "forward": ["forward", "ffwd", "ff", "fast_forward", "fwd"],
+    "red": ["red"], "green": ["green"], "yellow": ["yellow"], "blue": ["blue"],
+    "netflix": ["netflix"], "youtube": ["youtube", "yt"],
+}
+for i in range(10):
+    KANON[str(i)] = [str(i), f"num_{i}", f"num{i}", f"key_{i}", f"digit_{i}", f"btn_{i}"]
+_ESLE = {v: k for k, vs in KANON.items() for v in vs}
+
+# Flipper'ın standart Infrared uygulamasının tanıdığı adlar (kaydederken)
+FLIPPER_AD = {"power": "Power", "mute": "Mute", "vol_up": "Vol_up", "vol_dn": "Vol_dn",
+              "ch_next": "Ch_next", "ch_prev": "Ch_prev", "ok": "Ok", "up": "Up", "down": "Down",
+              "left": "Left", "right": "Right", "menu": "Menu", "back": "Back", "exit": "Exit",
+              "home": "Home", "source": "Source", "info": "Info", "guide": "Guide", "text": "Text",
+              "sleep": "Sleep", "play": "Play", "pause": "Pause", "stop": "Stop", "rewind": "Rewind",
+              "forward": "Forward", "red": "Red", "green": "Green", "yellow": "Yellow", "blue": "Blue",
+              "netflix": "Netflix", "youtube": "Youtube", "power_on": "Power_on", "power_off": "Power_off"}
+for i in range(10):
+    FLIPPER_AD[str(i)] = str(i)
+
+
+def kanonik(ad):
+    a = ad.strip().lower().replace(" ", "_")
+    a = re.sub(r"_+", "_", a).strip("_")
+    return _ESLE.get(a)  # None = bilinmiyor / Unknown
+
+
+def _parse(path):
+    out = []
+    try:
+        txt = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return out
+    for b in re.split(r"^#.*$", txt, flags=re.M):
+        d = dict(re.findall(r"^(\w+):\s*(.*?)\s*$", b, re.M))
+        if "name" not in d:
+            continue
+        if d.get("type") == "parsed" and d.get("protocol") and d.get("address") and d.get("command"):
+            d["address"] = d["address"].upper()
+            d["command"] = d["command"].upper()
+            out.append(d)
+        elif d.get("type") == "raw" and d.get("data"):
+            out.append(d)
+    return out
+
+
+TV_YOL = re.compile(r"(^|[/_\- ])(tv|television|lcd|led|plasma)([/_\-. ]|$)", re.I)
+DISLA = re.compile(r"strip|bulb|lamp|light|projector|beamer|fan|ac[_/ ]|air", re.I)
+
+
+def oku_tum(kok):
+    """TVs/ + _Converted_ içindeki TV dosyaları + Universal_TV_Remotes."""
+    secili = []
+    for alt in ("TVs", "Universal_TV_Remotes"):
+        for dp, _, fs in os.walk(os.path.join(kok, alt)):
+            secili += [os.path.join(dp, f) for f in fs if f.endswith(".ir")]
+    for dp, _, fs in os.walk(os.path.join(kok, "_Converted_")):
+        for f in fs:
+            p = os.path.join(dp, f)
+            rel = os.path.relpath(p, kok)
+            if f.endswith(".ir") and TV_YOL.search(rel) and not DISLA.search(rel):
+                secili.append(p)
+    secili = [p for p in secili if not DISLA.search(os.path.relpath(p, kok))]
+    return {os.path.relpath(p, kok): _parse(p) for p in sorted(secili)}

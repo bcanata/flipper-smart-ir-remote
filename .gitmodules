@@ -1,0 +1,4 @@
+[submodule "tools/irdb"]
+	path = tools/irdb
+	url = https://github.com/Lucaslhm/Flipper-IRDB
+	shallow = true
