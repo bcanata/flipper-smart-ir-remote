@@ -147,6 +147,8 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
     private var stateWaiter: CheckedContinuation<Void, Error>?
     private var connectWaiter: CheckedContinuation<Void, Error>?
     private var writeWaiter: CheckedContinuation<Void, Error>?
+    /// Baglanti kurulurken: abonelikten once eslesmeyi tamamlatan yazma bekleniyor
+    private var securing = false
     private var responseWaiter: (id: UInt8, cont: CheckedContinuation<Frame, Error>)?
 
     public override init() {
@@ -320,7 +322,9 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
         guard let p = queue.sync(execute: { peripheral }), let rx = queue.sync(execute: { rxChar }) else {
             throw LinkError.notConnected
         }
-        let mtu = max(20, p.maximumWriteValueLength(for: .withResponse))
+        // .withResponse uzunlugu (512) uzun/hazirlanmis yazma demek; Flipper'daki RX
+        // karakteristigi en fazla 243 bayt aliyor. Tek pakete sigan boyutta yaz.
+        let mtu = min(243, max(20, p.maximumWriteValueLength(for: .withoutResponse)))
         var ofs = 0
         while ofs < bytes.count {
             let chunk = Data(bytes[ofs..<min(bytes.count, ofs + mtu)])
@@ -370,6 +374,7 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        securing = false
         log("disconnected \(error.map { "(\($0.localizedDescription))" } ?? "")")
         peripheral = nil
         rxChar = nil
@@ -389,8 +394,13 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
     public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         rxChar = s.characteristics?.first { $0.uuid == Self.rxUUID }
         txChar = s.characteristics?.first { $0.uuid == Self.txUUID }
-        guard let tx = txChar, rxChar != nil else { return fail(LinkError.badResponse("characteristics missing")) }
-        p.setNotifyValue(true, for: tx)  // korumali: ilk seferde eslesme (PIN onayi) baslar
+        guard txChar != nil, let rx = rxChar else { return fail(LinkError.badResponse("characteristics missing")) }
+        // Once korumali RX'e bir PING yaz: eslesme (gerekirse) burada tamamlanir. Abonelik
+        // eslesmeden once yapilirsa Flipper eslesmede onu sifirliyor ve bildirimler gelmiyor
+        // (her baglantida yeniden eslesen Apple Watch'ta hic yanit alinamiyordu).
+        securing = true
+        log("securing link")
+        p.writeValue(Data(Codec.encode(type: MsgType.ping.rawValue, id: 0, payload: [])), for: rx, type: .withResponse)
     }
 
     public func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
@@ -400,6 +410,13 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
     }
 
     public func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        if securing {
+            securing = false
+            if let error { return fail(error) }
+            guard let tx = txChar else { return fail(LinkError.badResponse("characteristics missing")) }
+            p.setNotifyValue(true, for: tx)
+            return
+        }
         let w = writeWaiter
         writeWaiter = nil
         if let error { w?.resume(throwing: error) } else { w?.resume() }
