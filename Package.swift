@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "SmartIRKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10)],
     products: [
         .library(name: "SmartIRKit", targets: ["SmartIRKit"]),
         .executable(name: "smartir", targets: ["smartir-cli"]),
@@ -14,6 +14,7 @@ let package = Package(
         .target(
             name: "CUIR",
             path: ".",
+            exclude: ["apple/SmartIRApp", "apple/SmartIRKit", "apple/smartir-cli", "apple/SmartIRKitTests", "apple/tools", "LICENSE", "README.md", "application.fam", "dist", "docs", "files", "images", "site", "test", "tools", "uir_ble.c", "uir_ble.h", "uir_db.h", "uir_dil.h", "uir_kod.h", "uir_proto.h", "uni_ir.c", "uni_ir.png"],
             sources: ["uir_db.c", "uir_kod.c", "uir_proto.c"],
             publicHeadersPath: "apple/CUIR/include"
         ),
