@@ -18,6 +18,7 @@
 
 #define TAG               "UirBle"
 #define GECIS_BEKLE_MS    200
+#define RX_MAX            486 /* bir cerceve: 1.0 istemcisi 243 ustunu uzun yazmayla gonderiyor */
 #define DEGER_MAX         243 /* karakteristik deger uzunlugu (stok seri servisle ayni) */
 #define ATT_MTU_VARSAYILAN 23
 
@@ -87,7 +88,7 @@ static bool tx_veri(const void* ctx, const uint8_t** data, uint16_t* len) {
 static const BleGattCharacteristicParams rx_kar = {
     .name = "RX",
     .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.length = DEGER_MAX,
+    .data.fixed.length = RX_MAX,
     .uuid_type = UUID_TYPE_128,
     .char_properties = CHAR_PROP_WRITE | CHAR_PROP_WRITE_WITHOUT_RESP,
     .security_permissions = ATTR_PERMISSION_ENCRY_WRITE,

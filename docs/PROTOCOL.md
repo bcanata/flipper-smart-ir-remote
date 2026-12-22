@@ -16,7 +16,7 @@ The Flipper app exposes a **thin IR bridge** over BLE; the phone holds the datab
 | Role | UUID | Properties |
 |---|---|---|
 | Service | `8FE5B3D5-2E7F-4A98-2A48-7ACC60FE0000` | |
-| Phone → Flipper (RX) | `19ED82AE-ED21-4C9D-4145-228E62FE0000` | write (≤ 243 bytes, encrypted link required) |
+| Phone → Flipper (RX) | `19ED82AE-ED21-4C9D-4145-228E62FE0000` | write (≤ 486 bytes, encrypted link required) |
 | Flipper → Phone (TX) | `19ED82AE-ED21-4C9D-4145-228E61FE0000` | read/notify |
 
 * Pairing is "Just Works" (encrypted, no PIN) unless the client asks for MITM protection: Apple
