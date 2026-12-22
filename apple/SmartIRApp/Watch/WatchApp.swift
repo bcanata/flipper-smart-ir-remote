@@ -39,20 +39,37 @@ final class WatchModel: ObservableObject {
     @Published private(set) var progress: Double?
     @Published var note: String?
 
-    private let link: IrLink
+    @Published private(set) var demo = false
+
+    private var link: IrLink
     private let store = FavoriteStore()
     private var connectTask: Task<Bool, Never>?
 
     init() {
         category = DeviceCategory(rawValue: UserDefaults.standard.string(forKey: "kategori") ?? "") ?? .tv
+        let d = UserDefaults.standard.bool(forKey: "demo")
+        demo = d
+        link = Self.makeLink(demo: d)
+        loadDatabase()
+        attachLink()
+        store.onChange = { [weak self] f in self?.favorites = f }
+        store.start()
+    }
+
+    // MARK: Baglanti
+
+    private static func makeLink(demo: Bool) -> IrLink {
         #if targetEnvironment(simulator)
-        link = MockLink()
+        return MockLink()
         #else
+        if demo { return MockLink() }
         let l = FlipperLink()
         l.clientName = "Apple Watch"
-        link = l
+        return l
         #endif
-        loadDatabase()
+    }
+
+    private func attachLink() {
         link.onEvent = { [weak self] e in Task { @MainActor in self?.lastEvent = e } }
         link.onDisconnect = { [weak self] in
             Task { @MainActor in if self?.state == .connected { self?.state = .idle } }
@@ -64,15 +81,28 @@ final class WatchModel: ObservableObject {
                 else if self.state == .approval { self.state = .connecting }
             }
         }
-        store.onChange = { [weak self] f in self?.favorites = f }
-        store.start()
     }
 
-    // MARK: Baglanti
+    /// Demo: Flipper olmadan arayuzu denemek icin sahte baglanti; sinyal gonderilmez
+    func setDemo(_ on: Bool) {
+        guard on != demo, progress == nil else { return }
+        connectTask?.cancel()
+        connectTask = nil
+        link.onEvent = nil; link.onDisconnect = nil; link.onApprovalPending = nil
+        link.disconnect()
+        link = Self.makeLink(demo: on)
+        attachLink()
+        demo = on
+        UserDefaults.standard.set(on, forKey: "demo")
+        extended = [:]
+        lastEvent = nil
+        state = .idle
+        if on { Task { await connect() } }
+    }
 
     func phase(_ p: ScenePhase) {
         switch p {
-        case .active: if UserDefaults.standard.bool(forKey: "baglandi") { Task { await connect() } }
+        case .active: if demo || UserDefaults.standard.bool(forKey: "baglandi") { Task { await connect() } }
         case .background:  // Flipper tek baglanti kabul eder: iPhone'a yer ac
             guard progress == nil else { return }
             connectTask?.cancel()
@@ -92,14 +122,21 @@ final class WatchModel: ObservableObject {
                 try await link.connect(timeout: 12)
                 let h = try await link.hello()
                 state = .connected
-                UserDefaults.standard.set(true, forKey: "baglandi")  // izin alindi: sonraki acilista kendiliginden baglan
+                if !demo { UserDefaults.standard.set(true, forKey: "baglandi") }  // izin alindi: sonraki acilista kendiliginden baglan
                 if h.protocolVersion >= 2, progress == nil { extended = DbFiles.pending((try? await link.dbInfo()) ?? []) }
                 return true
             } catch is CancellationError {
                 return false
             } catch {
                 link.disconnect()
-                state = .failed(friendly(error))
+                guard !Task.isCancelled else { return false }
+                var m = friendly(error)
+                // Eski FAP (0.11 ve oncesi) saatle eslesemez; hic baglanmamissa sebebi soyle
+                if !UserDefaults.standard.bool(forKey: "baglandi") {
+                    m += "\n" + T("Apple Watch needs Smart IR Remote 0.12 or newer on the Flipper.",
+                                  "Apple Watch için Flipper'da Smart IR Remote 0.12 veya üstü gerekir.")
+                }
+                state = .failed(m)
                 return false
             }
         }
@@ -178,6 +215,9 @@ struct HomeList: View {
         NavigationStack {
             List {
                 StatusRow()
+                if !model.demo, model.state != .connected, !UserDefaults.standard.bool(forKey: "baglandi") {
+                    Button(T("No Flipper? Try the demo", "Flipper yok mu? Demoyu dene")) { model.setDemo(true) }.font(.footnote)
+                }
                 if !model.favorites.isEmpty {
                     Section(T("My remotes", "Favorilerim")) {
                         ForEach(model.favorites) { f in
@@ -207,6 +247,9 @@ struct HomeList: View {
                     NavigationLink { WatchIdentify() } label: {
                         Row(symbol: "wave.3.left", title: T("Read a remote", "Kumandadan oku"))
                     }
+                }
+                if model.demo {
+                    Section { Button(T("Exit demo", "Demodan çık")) { model.setDemo(false) } }
                 }
             }
             .navigationTitle("Smart IR")
@@ -480,7 +523,7 @@ struct StatusRow: View {
                 case .connected: Circle().fill(.green).frame(width: 9, height: 9)
                 default: Circle().fill(.orange).frame(width: 9, height: 9)
                 }
-                Text(text).font(.footnote).lineLimit(4).foregroundStyle(.primary)
+                Text(text).font(.footnote).lineLimit(8).foregroundStyle(.primary)
             }
         }
         .disabled(model.state == .connected || model.state == .connecting || model.state == .approval)
@@ -490,7 +533,7 @@ struct StatusRow: View {
         case .idle: return T("Tap to connect", "Bağlanmak için dokun")
         case .connecting: return T("Connecting…", "Bağlanıyor…")
         case .approval: return T("Press Allow on the Flipper", "Flipper'da İzin ver'e bas")
-        case .connected: return T("Flipper connected", "Flipper bağlı")
+        case .connected: return model.demo ? T("Demo: nothing is sent", "Demo: sinyal gönderilmez") : T("Flipper connected", "Flipper bağlı")
         case .failed(let e): return e
         }
     }
