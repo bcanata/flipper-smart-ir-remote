@@ -169,9 +169,9 @@ static void profil_gap(GapConfig* c, FuriHalBleProfileParams p) {
     c->conn_param.conn_int_min = 0x18; /* 30 ms */
     c->conn_param.conn_int_max = 0x24; /* 45 ms */
     memcpy(c->mac_address, furi_hal_version_get_ble_mac(), sizeof(c->mac_address));
-    /* stok Flipper ve diger profillerle cakismasin. 0x5C -> 0x5E: kendi servisimize
+    /* stok Flipper ve diger profillerle cakismasin. 0x5C -> 0x60: kendi servisimize
      * gecince istemciler eski (stok seri servis) GATT onbellegini kullanmasin */
-    c->mac_address[0] ^= 0x5E;
+    c->mac_address[0] ^= 0x60;
     const char* ad = furi_hal_version_get_name_ptr();
     snprintf(c->adv_name, sizeof(c->adv_name), "%cSmartIR %s", AD_TYPE_COMPLETE_LOCAL_NAME,
              (ad && ad[0]) ? ad : "Zero");

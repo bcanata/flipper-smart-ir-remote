@@ -1,4 +1,5 @@
 // iPhone ve Apple Watch uygulamalarinin ortak parcalari
+import CoreBluetooth
 import Foundation
 import SmartIRKit
 import SwiftUI
@@ -148,6 +149,10 @@ enum Keys {
 
 /// Hata metnini kullaniciya anlasilir cumleye cevirir
 func friendly(_ error: Error) -> String {
+    if let e = error as? CBError, e.code == .peerRemovedPairingInformation || e.code == .encryptionTimedOut {
+        return T("Pairing is out of date. In Settings → Bluetooth forget “SmartIR”, then connect again.",
+                 "Eşleşme eskimiş. Ayarlar → Bluetooth'ta “SmartIR” kaydını unutup yeniden bağlan.")
+    }
     if let e = error as? LinkError {
         switch e {
         case .bluetoothUnavailable(let s) where s == "unauthorized":
