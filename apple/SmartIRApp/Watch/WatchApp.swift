@@ -6,9 +6,18 @@ import WatchKit
 struct SmartIRWatchApp: App {
     @StateObject private var model = WatchModel()
     @Environment(\.scenePhase) private var phase
+
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+        ShotRoot()
+        #else
+        HomeList()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            HomeList().environmentObject(model).tint(.flipper)
+            root.environmentObject(model).tint(.flipper)
                 .onChange(of: phase) { _, p in model.phase(p) }
         }
     }
@@ -288,6 +297,7 @@ struct WatchScan: View {
     @EnvironmentObject var model: WatchModel
     let title: String
     let brand: Brand?
+    var autoplay = false
 
     @State private var key: TestKey = .volumeUp
     @State private var list: [CodeRef] = []
@@ -342,7 +352,10 @@ struct WatchScan: View {
             if let db = model.database { WatchRemote(remote: db.remote(for: c), name: brand?.name ?? db.title(of: c)) }
         }
         .modifier(StateBanner())
-        .onAppear { if list.isEmpty { rebuild() } }
+        .onAppear {
+            if list.isEmpty { rebuild() }
+            if autoplay { start() }
+        }
         .onChange(of: key) { _, _ in rebuild() }
         .onDisappear(perform: pause)
     }
@@ -616,3 +629,24 @@ struct WKey: View {
         }
     }
 }
+
+#if DEBUG
+/// App Store goruntuleri: "-screenshots -ekran scan|remote|identify" ile ekran dogrudan acilir
+struct ShotRoot: View {
+    @EnvironmentObject var model: WatchModel
+    var body: some View {
+        switch UserDefaults.standard.string(forKey: "ekran") {
+        case "scan":
+            NavigationStack {
+                if let b = model.database?.brands.first(where: { $0.name == "Samsung" }) { WatchScan(title: b.name, brand: b, autoplay: true) }
+            }
+        case "remote":
+            NavigationStack {
+                if let f = model.favorites.first(where: { $0.category == "tv" }) { WatchRemote(remote: f.remote, name: "TV") }
+            }
+        case "identify": NavigationStack { WatchIdentify() }
+        default: HomeList()
+        }
+    }
+}
+#endif
