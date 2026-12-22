@@ -30,8 +30,8 @@ struct OnboardingView: View {
                                  "Flipper'da: Uygulamalar → Infrared → Smart IR Remote → Telefon bağlantısı."),
                          link: nil)
                     Step(n: 3, title: T("Connect", "Bağlan"),
-                         text: T("The first time, confirm the PIN shown on both screens. Bluetooth is used only to talk to your Flipper.",
-                                 "İlk seferde iki ekranda görünen PIN'i onayla. Bluetooth yalnız Flipper'la konuşmak için kullanılır."),
+                         text: T("The first time, allow this iPhone on the Flipper's screen. Bluetooth is used only to talk to your Flipper.",
+                                 "İlk seferde Flipper ekranında bu iPhone'a izin ver. Bluetooth yalnız Flipper'la konuşmak için kullanılır."),
                          link: nil)
                 }
                 .padding(.horizontal, 24)

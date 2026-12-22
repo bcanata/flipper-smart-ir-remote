@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct SmartIRApp: App {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             ZStack(alignment: .bottom) {
@@ -17,6 +18,10 @@ struct SmartIRApp: App {
             }
             // Bluetooth izni ilk acilista degil, kullanici "Baglan" deyince istenir
             .task { if model.onboarded { await model.connect(quiet: true) } }
+            .onChange(of: phase) { _, p in
+                if p == .background { model.enterBackground() }
+                if p == .active { Task { await model.becomeActive() } }
+            }
         }
     }
 }
@@ -136,6 +141,7 @@ struct ConnectionHero: View {
     var title: String {
         switch model.linkState {
         case .connected(let n): return n
+        case .connecting where model.awaitingApproval: return T("Allow on the Flipper", "Flipper'da izin ver")
         case .connecting: return T("Connecting…", "Bağlanıyor…")
         default: return T("Tap to connect", "Bağlanmak için dokun")
         }
@@ -147,6 +153,8 @@ struct ConnectionHero: View {
             return T("Demo mode · nothing is transmitted", "Demo modu · sinyal gönderilmez")
         case .connected: return T("Ready · point the Flipper at the device", "Hazır · Flipper'ı cihaza doğrult")
         case .failed(let e): return e
+        case .connecting where model.awaitingApproval:
+            return T("Press the right button on the Flipper", "Flipper'da sağ tuşa bas")
         case .connecting: return T("Looking for your Flipper", "Flipper aranıyor")
         case .disconnected: return T("On the Flipper: Smart IR Remote → Phone link", "Flipper'da: Smart IR Remote → Telefon bağlantısı")
         }

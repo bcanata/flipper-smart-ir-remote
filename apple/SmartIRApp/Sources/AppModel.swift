@@ -2,86 +2,8 @@ import Foundation
 import SmartIRKit
 import SwiftUI
 
-/// Telefonun diline gore Turkce / Ingilizce metin
-let turkce = Locale.preferredLanguages.first?.hasPrefix("tr") ?? false
-
-/// Yalniz hata ayiklama derlemesi: App Store ekran goruntuleri icin demo baglantisi
-/// gercek baglanti gibi gorunur (-screenshots acilis argumani).
-#if DEBUG
-let screenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshots")
-#else
-let screenshotMode = false
-#endif
-func T(_ en: String, _ tr: String) -> String { turkce ? tr : en }
-
-// MARK: - Baglanti soyutlamasi (simulatorde sahte baglanti)
-
-protocol IrLink: AnyObject {
-    var deviceName: String? { get }
-    var onEvent: (@Sendable (IrEvent) -> Void)? { get set }
-    var onDisconnect: (@Sendable () -> Void)? { get set }
-    func connect(timeout: TimeInterval) async throws
-    func hello() async throws -> HelloInfo
-    func send(_ signal: IrSignal) async throws
-    func listen(_ on: Bool) async throws
-    func writeFile(name: String, contents: Data, favorite: Bool) async throws -> String
-    func dbInfo() async throws -> [DbFileInfo]
-    func downloadDatabase(_ info: DbFileInfo, progress: (@Sendable (Double) -> Void)?) async throws -> Data
-    func disconnect()
-}
-
-extension FlipperLink: IrLink {}
-
-/// Demo modu (ve simulator): Flipper olmadan arayuzu denemek icin sahte baglanti.
-/// Sinyal gondermez; Flipper'i olmayanlar ve App Store incelemesi icin.
-final class MockLink: IrLink {
-    var deviceName: String? = screenshotMode ? "Flipper Zero" : "SmartIR Demo"
-    var onEvent: (@Sendable (IrEvent) -> Void)?
-    var onDisconnect: (@Sendable () -> Void)?
-    func connect(timeout: TimeInterval) async throws { try await Task.sleep(nanoseconds: 700_000_000) }
-    func hello() async throws -> HelloInfo {
-        HelloInfo(protocolVersion: 2, maxPayload: 480, appVersion: "demo", deviceName: "Demo")
-    }
-    func send(_ signal: IrSignal) async throws { try await Task.sleep(nanoseconds: 120_000_000) }
-    func listen(_ on: Bool) async throws {
-        guard on else { return }
-        let cb = onEvent
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            cb?(IrEvent(decoded: true, protocolName: "NEC", address: 4, command: 8, rawCount: 0))
-        }
-    }
-    func writeFile(name: String, contents: Data, favorite: Bool) async throws -> String {
-        try await Task.sleep(nanoseconds: 300_000_000)
-        return name
-    }
-    func dbInfo() async throws -> [DbFileInfo] { [] }
-    func downloadDatabase(_ info: DbFileInfo, progress: (@Sendable (Double) -> Void)?) async throws -> Data {
-        throw LinkError.notConnected
-    }
-    func disconnect() {}
-}
 
 // MARK: - Gorunum metinleri
-
-extension DeviceCategory {
-    var title: String {
-        switch self {
-        case .tv: return "TV"
-        case .audio: return T("Audio", "Ses sistemi")
-        case .projector: return T("Projector", "Projeksiyon")
-        case .setTopBox: return T("Set-top box", "Uydu / Kablo")
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .tv: return "tv"
-        case .audio: return "hifispeaker.2.fill"
-        case .projector: return "videoprojector.fill"
-        case .setTopBox: return "antenna.radiowaves.left.and.right"
-        }
-    }
-}
 
 extension TestKey {
     var title: String {
@@ -101,41 +23,8 @@ extension TestKey {
     }
 }
 
-/// Telefonda saklanan favori kumanda: butun tuslar dahil, veritabanindan bagimsiz
-struct FavoriteRemote: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var name: String
-    var category: String
-    var remote: IrRemote
-    var created = Date()
-
-    static func == (a: FavoriteRemote, b: FavoriteRemote) -> Bool { a.id == b.id && a.name == b.name }
-}
-
 enum LinkState: Equatable {
     case disconnected, connecting, connected(String), failed(String)
-}
-
-/// Hata metnini kullaniciya anlasilir cumleye cevirir
-func friendly(_ error: Error) -> String {
-    if let e = error as? LinkError {
-        switch e {
-        case .bluetoothUnavailable(let s) where s == "unauthorized":
-            return T("Bluetooth permission is off. Allow it in Settings.", "Bluetooth izni kapalı. Ayarlar'dan izin ver.")
-        case .bluetoothUnavailable:
-            return T("Bluetooth is off.", "Bluetooth kapalı.")
-        case .notFound, .timeout:
-            return T("Flipper not found. On the Flipper open Smart IR Remote → Phone link.",
-                     "Flipper bulunamadı. Flipper'da Smart IR Remote → Telefon bağlantısı'nı aç.")
-        case .notConnected:
-            return T("Connection lost.", "Bağlantı koptu.")
-        case .status(_, let c):
-            return T("Flipper rejected the command (code \(c)).", "Flipper komutu reddetti (kod \(c)).")
-        case .badResponse:
-            return T("Unexpected reply from the Flipper.", "Flipper'dan beklenmeyen cevap.")
-        }
-    }
-    return error.localizedDescription
 }
 
 @MainActor
@@ -180,6 +69,7 @@ final class AppModel: ObservableObject {
         #endif
         category = DeviceCategory(rawValue: savedCategory) ?? .tv
         loadDatabase()
+        FavoriteSync.shared.start()
         loadFavorites()
         #if !targetEnvironment(simulator)
         if demoSaved { link = MockLink(); demoMode = true }
@@ -187,7 +77,13 @@ final class AppModel: ObservableObject {
         wireLink()
     }
 
+    /// Flipper ekraninda "Yeni cihaz" izni bekleniyor
+    @Published private(set) var awaitingApproval = false
+    private var resumeOnActive = false
+
     private func wireLink() {
+        (link as? FlipperLink)?.clientName = "iPhone"
+        link.onApprovalPending = { [weak self] b in Task { @MainActor in self?.awaitingApproval = b } }
         link.onDisconnect = { [weak self] in
             Task { @MainActor in
                 guard let self, case .connected = self.linkState else { return }
@@ -322,6 +218,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Flipper tek baglanti kabul eder: arka plandayken birak ki Apple Watch baglanabilsin
+    func enterBackground() {
+        guard isConnected, downloadProgress == nil else { return }
+        resumeOnActive = true
+        disconnect()
+    }
+
+    func becomeActive() async {
+        guard resumeOnActive else { return }
+        resumeOnActive = false
+        await connect(quiet: true)
+    }
+
     func disconnect() {
         link.disconnect()
         linkState = .disconnected
@@ -383,10 +292,12 @@ final class AppModel: ObservableObject {
         guard let d = try? Data(contentsOf: favoritesURL),
               let f = try? JSONDecoder().decode([FavoriteRemote].self, from: d) else { return }
         favorites = f
+        FavoriteSync.shared.send(f)
     }
 
     private func storeFavorites() {
         if let d = try? JSONEncoder().encode(favorites) { try? d.write(to: favoritesURL, options: .atomic) }
+        FavoriteSync.shared.send(favorites)
     }
 
     func favorite(for remote: IrRemote) -> FavoriteRemote? {

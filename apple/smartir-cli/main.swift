@@ -26,6 +26,9 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
 let komut = args.first ?? "all"
 let link = FlipperLink()
+link.clientName = "Mac test"
+link.tokenStore = FileTokenStore(directory: FileManager.default
+    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("smartir-cli"))
 link.onLog = { print("· \($0)") }
 link.onEvent = { e in
     print(e.decoded ? "IR \(e.protocolName) addr 0x\(String(e.address, radix: 16)) cmd 0x\(String(e.command, radix: 16))"
@@ -40,7 +43,12 @@ func run() async -> Int32 {
             try await op()
             print(String(format: "✓ %@ (%.0f ms)", ad, Date().timeIntervalSince(t0) * 1000))
         }
-        if komut == "hello" || komut == "all" {
+        do {  // her komuttan once kimlik: onaysiz cihaz komut gonderemez
+            if komut == "onaysiz" {
+                do { try await link.ping(); try await link.send(protocolName: "NEC", address: 4, command: 8); print("✗ onaysiz komut kabul edildi") }
+                catch { print("✓ onaysiz komut reddedildi: \(error)") }
+                link.disconnect(); return 0
+            }
             let h = try await link.hello()
             print("✓ hello: protocol v\(h.protocolVersion), app \(h.appVersion), device \(h.deviceName), max payload \(h.maxPayload)")
         }

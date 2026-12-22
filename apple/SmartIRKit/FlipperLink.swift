@@ -11,6 +11,7 @@ public enum LinkError: Error, CustomStringConvertible {
     case timeout(String)
     case status(request: UInt8, code: UInt8)
     case badResponse(String)
+    case notApproved  // Flipper'da reddedildi ya da zamaninda onaylanmadi
 
     public var description: String {
         switch self {
@@ -20,6 +21,7 @@ public enum LinkError: Error, CustomStringConvertible {
         case .timeout(let s): return "timeout: \(s)"
         case .status(let r, let c): return String(format: "request 0x%02X failed with status %d", r, c)
         case .badResponse(let s): return "bad response: \(s)"
+        case .notApproved: return "not approved on the Flipper"
         }
     }
 }
@@ -136,6 +138,13 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
     public private(set) var deviceName: String?
 
     private let queue = DispatchQueue(label: "smartir.ble")
+    /// Flipper'in izin ekraninda gorunen ad (en fazla 15 ASCII karakter)
+    public var clientName = "Smart IR"
+    public var tokenStore: TokenStore = KeychainTokenStore()
+    public var approvalTimeout: TimeInterval = 60
+    /// true: Flipper ekraninda izin bekleniyor, false: sonuclandi
+    public var onApprovalPending: (@Sendable (Bool) -> Void)?
+
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var rxChar: CBCharacteristic?
@@ -195,14 +204,37 @@ public final class FlipperLink: NSObject, CBCentralManagerDelegate, CBPeripheral
 
     // MARK: - Komutlar
 
+    /// Kimligini bildirir. Flipper cihazi tanimiyorsa ekraninda izin sorar; onay gelene kadar
+    /// HELLO yinelenir. Onayda gelen belirtec saklanir, sonraki baglantilarda sorulmaz.
     public func hello() async throws -> HelloInfo {
-        let f = try await request(.hello, [])
-        guard f.type == MsgType.helloResp.rawValue, f.payload.count >= 4 else {
-            throw LinkError.badResponse("hello")
+        let device = deviceName ?? "SmartIR"
+        let deadline = Date().addingTimeInterval(approvalTimeout)
+        var asked = false
+        defer { if asked { onApprovalPending?(false) } }
+        while true {
+            let token = tokenStore.token(for: device).flatMap { $0.count == 16 ? [UInt8]($0) : nil }
+                ?? [UInt8](repeating: 0, count: 16)
+            let name = Array(clientName.utf8.prefix(15))
+            let f = try await request(.hello, [UInt8(name.count)] + name + token)
+            guard f.type == MsgType.helloResp.rawValue, f.payload.count >= 4 else {
+                throw LinkError.badResponse("hello")
+            }
+            var r = Reader(f.payload)
+            let ver = r.u8(), maxp = Int(r.u16()), app = r.str(), dev = r.str()
+            let info = HelloInfo(protocolVersion: ver, maxPayload: maxp, appVersion: app, deviceName: dev)
+            guard ver >= 3 else { return info }  // eski Flipper uygulamasi: onay adimi yok
+            switch r.u8() {
+            case 1:
+                if f.payload.count - r.i >= 16 { tokenStore.save(Data(f.payload[r.i..<r.i + 16]), for: device) }
+                return info
+            case 0:
+                if !asked { asked = true; onApprovalPending?(true); log("waiting for approval on the Flipper") }
+                guard Date() < deadline else { throw LinkError.notApproved }
+                try await Task.sleep(nanoseconds: 700_000_000)
+            default:
+                throw LinkError.notApproved
+            }
         }
-        var r = Reader(f.payload)
-        let ver = r.u8(), maxp = Int(r.u16()), app = r.str(), dev = r.str()
-        return HelloInfo(protocolVersion: ver, maxPayload: maxp, appVersion: app, deviceName: dev)
     }
 
     public func ping() async throws { _ = try await request(.ping, []) }

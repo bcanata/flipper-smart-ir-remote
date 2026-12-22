@@ -117,14 +117,12 @@ static BleEventAckStatus olay_cb(void* olay, void* ctx) {
     if(c->ecode == UIR_ECODE_ATTR_DEGISTI) {
         aci_gatt_attribute_modified_event_rp0* m = (aci_gatt_attribute_modified_event_rp0*)c->veri;
         if(m->Attr_Handle == pr->rx.handle + 1) {
-            FURI_LOG_D("UirBle", "RX %u bayt (ofs %u)", m->Attr_Data_Length, m->Offset);
             if(pr->rx_cb && m->Attr_Data_Length) pr->rx_cb(m->Attr_Data, m->Attr_Data_Length, pr->rx_ctx);
             return BleEventAckFlowEnable;
         }
     } else if(c->ecode == UIR_ECODE_MTU) {
         aci_att_exchange_mtu_resp_event_rp0* m = (aci_att_exchange_mtu_resp_event_rp0*)c->veri;
         pr->mtu = m->Server_RX_MTU;
-        FURI_LOG_I("UirBle", "MTU %u", m->Server_RX_MTU);
     }
     return BleEventNotAck;
 }
@@ -269,7 +267,6 @@ bool uir_ble_gonder(UirBle* b, const uint8_t* veri, uint16_t n) {
             ok = !ble_gatt_characteristic_update(b->profil->svc, &b->profil->tx, &kay);
             if(!ok) furi_delay_ms(10);
         }
-        FURI_LOG_D("UirBle", "TX %u bayt parca %u: %s", k, parca, ok ? "tamam" : "BASARISIZ");
         i += k;
     }
     furi_mutex_release(b->tx_mtx);
