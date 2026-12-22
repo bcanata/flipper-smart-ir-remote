@@ -96,6 +96,8 @@ struct FavoriteRemote: Identifiable, Codable, Equatable {
     var category: String
     var remote: IrRemote
     var created = Date()
+    var modified: Date?  // yeniden adlandirma
+    var stamp: Date { modified ?? created }
 
     static func == (a: FavoriteRemote, b: FavoriteRemote) -> Bool { a.id == b.id && a.name == b.name }
 }
@@ -169,3 +171,20 @@ func friendly(_ error: Error) -> String {
     return error.localizedDescription
 }
 
+extension TestKey {
+    var title: String {
+        switch self {
+        case .power: return "Power"
+        case .mute: return "Mute"
+        case .volumeUp: return T("Vol +", "Ses +")
+        }
+    }
+    var hint: String { self == .power ? T("Device off", "Cihaz kapalıyken") : T("Device on", "Cihaz açıkken") }
+    var symbol: String {
+        switch self {
+        case .power: return "power"
+        case .mute: return "speaker.slash.fill"
+        case .volumeUp: return "speaker.plus.fill"
+        }
+    }
+}

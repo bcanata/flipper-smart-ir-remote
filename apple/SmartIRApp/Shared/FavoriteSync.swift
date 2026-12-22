@@ -1,11 +1,10 @@
-// Favoriler iPhone'dan saate WatchConnectivity ile gider (tek yon: iPhone -> saat).
+// Favori durumunu iPhone ile Apple Watch arasinda tasir (WatchConnectivity, iki yonlu).
 import Foundation
 import WatchConnectivity
 
 final class FavoriteSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = FavoriteSync()
-    /// saat: yeni liste geldi
-    var onReceive: (@Sendable ([FavoriteRemote]) -> Void)?
+    var onReceive: (@Sendable (FavoriteState) -> Void)?
     private let lock = NSLock()
     private var pending: Data?
 
@@ -15,18 +14,18 @@ final class FavoriteSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         WCSession.default.activate()
     }
 
-    static func encode(_ f: [FavoriteRemote]) -> Data? {
+    static func encode(_ f: FavoriteState) -> Data? {
         guard let j = try? JSONEncoder().encode(f) else { return nil }
         return try? (j as NSData).compressed(using: .zlib) as Data
     }
 
-    static func decode(_ d: Data) -> [FavoriteRemote]? {
+    static func decode(_ d: Data) -> FavoriteState? {
         guard let j = try? (d as NSData).decompressed(using: .zlib) as Data else { return nil }
-        return try? JSONDecoder().decode([FavoriteRemote].self, from: j)
+        return try? JSONDecoder().decode(FavoriteState.self, from: j)
     }
 
-    func send(_ favorites: [FavoriteRemote]) {
-        guard let d = Self.encode(favorites) else { return }
+    func send(_ state: FavoriteState) {
+        guard let d = Self.encode(state) else { return }
         lock.withLock { pending = d }
         flush()
     }
@@ -56,9 +55,7 @@ final class FavoriteSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     func session(_ s: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        #if os(watchOS)
         receive(s.receivedApplicationContext["fav"] as? Data)
-        #endif
         flush()
     }
     func session(_ s: WCSession, didReceiveApplicationContext c: [String: Any]) { receive(c["fav"] as? Data) }
