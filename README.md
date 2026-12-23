@@ -2,6 +2,7 @@
 
 [![Build](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml/badge.svg)](https://github.com/bcanata/flipper-smart-ir-remote/actions/workflows/build.yml)
 [![App Store](https://img.shields.io/badge/App_Store-iPhone_%26_Apple_Watch-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/app/id6849606680)
+[![Google Play](https://img.shields.io/badge/Google_Play-Android-34A853?logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=dev.canata.smartir)
 
 A universal IR remote for Flipper Zero — **TV, audio, projector and set-top box** — that works on
 **code families** (protocol + address) instead of blindly firing a list of Power codes. Once one
@@ -104,10 +105,10 @@ The Android app has the same features (except the watch app) and one more: on ph
 Phones without one connect to the Flipper over Bluetooth like the iPhone app; reading a remote always
 needs the Flipper.
 
-**[Download the APK](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)**
-(releases tagged `android-v…`). Android 8.0 or newer. Allow installing apps from your browser when
-Android asks. Updates are not automatic: download the new APK and install it over the old one. Tested
-on one phone (Xiaomi Mi Note 10 Lite, Android 15); reports from others are welcome.
+**[Get it on Google Play](https://play.google.com/store/apps/details?id=dev.canata.smartir)** (free). Android 8.0 or newer.
+Without Google Play, [download the APK](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)
+(releases tagged `android-v…`) and allow installing apps from your browser when Android asks. The APK
+does not update itself: download the new one and install it over the old one. Tested on one phone (Xiaomi Mi Note 10 Lite, Android 15); reports from others are welcome.
 [Build instructions](android/README.md).
 
 ## Databases (`files/*.uir`)
@@ -188,8 +189,9 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
 - **Apple Watch:** Saat, iPhone olmadan Flipper'a doğrudan bağlanır; marka seçme, tarama, kumandadan okuma ve
   favoriler saatte de vardır. Flipper uygulamasının **0.12 veya üstü** sürümü gerekir.
 - **Android:** Kızılötesi vericisi olan telefonlarda (birçok Xiaomi, Redmi, POCO) Flipper olmadan da çalışır; diğerleri
-  Flipper'a Bluetooth ile bağlanır. [APK'yı indir](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)
-  (`android-v…` etiketli sürümler, Android 8.0 ve üstü).
+  Flipper'a Bluetooth ile bağlanır. [Google Play'den indir](https://play.google.com/store/apps/details?id=dev.canata.smartir)
+  ya da [APK'yı kur](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)
+  (`android-v…` etiketli sürümler). Android 8.0 ve üstü.
 - **Marka listesi:** Alfabetik; Sol/Sağ ile harf atlanır, OK ile yalnız o markanın kodları taranır.
 - **Kaydet:** `/ext/infrared/<ad>.ir`.
 - **Komut gezgini:** Bulunan adreste veritabanında olmayan komutları dene ve kumandaya ekle.
