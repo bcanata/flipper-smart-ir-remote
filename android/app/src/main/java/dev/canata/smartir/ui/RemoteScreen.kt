@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -206,12 +207,12 @@ private fun Rocker(up: IrButton?, down: IrButton?, label: String, press: (IrButt
 private fun RemoteKey(b: IrButton, modifier: Modifier, shape: Shape, tint: Color?, showLabel: Boolean, onClick: () -> Unit) {
     val icon = icon(b.name)
     val label = label(b.name)
-    val description = b.name.replace('_', ' ')
+    val description = description(b.name).ifEmpty { label }.ifEmpty { b.name.replace('_', ' ') }
     Key(onClick, modifier.semantics { contentDescription = description }, shape, tint) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (icon != null) Icon(icon, null)
             if (showLabel && label.isNotEmpty() && b.name !in COLORS) Text(
-                label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                label, Modifier.clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = if (icon == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall,
                 fontWeight = if (icon == null) FontWeight.Bold else FontWeight.Medium,
             )
@@ -264,6 +265,29 @@ private fun label(name: String): String = when (name) {
     "Youtube" -> "YouTube"
     "Up", "Down", "Left", "Right", "Play", "Pause", "Stop", "Rewind", "Forward" -> ""
     else -> name
+}
+
+/** Yalniz simgeyle gosterilen tuslarin ekran okuyucu adi */
+@Composable
+private fun description(name: String): String = when (name) {
+    "Vol_up" -> stringResource(R.string.d_vol_up)
+    "Vol_dn" -> stringResource(R.string.d_vol_dn)
+    "Ch_next" -> stringResource(R.string.d_ch_next)
+    "Ch_prev" -> stringResource(R.string.d_ch_prev)
+    "Up" -> stringResource(R.string.d_up)
+    "Down" -> stringResource(R.string.d_down)
+    "Left" -> stringResource(R.string.d_left)
+    "Right" -> stringResource(R.string.d_right)
+    "Play" -> stringResource(R.string.d_play)
+    "Pause" -> stringResource(R.string.d_pause)
+    "Stop" -> stringResource(R.string.d_stop)
+    "Rewind" -> stringResource(R.string.d_rewind)
+    "Forward" -> stringResource(R.string.d_forward)
+    "Red" -> stringResource(R.string.d_red)
+    "Green" -> stringResource(R.string.d_green)
+    "Yellow" -> stringResource(R.string.d_yellow)
+    "Blue" -> stringResource(R.string.d_blue)
+    else -> ""
 }
 
 @Composable

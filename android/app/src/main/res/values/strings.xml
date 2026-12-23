@@ -125,4 +125,21 @@
         <item quantity="one">%d key</item>
         <item quantity="other">%d keys</item>
     </plurals>
+    <string name="d_vol_up">Volume up</string>
+    <string name="d_vol_dn">Volume down</string>
+    <string name="d_ch_next">Next channel</string>
+    <string name="d_ch_prev">Previous channel</string>
+    <string name="d_up">Up</string>
+    <string name="d_down">Down</string>
+    <string name="d_left">Left</string>
+    <string name="d_right">Right</string>
+    <string name="d_play">Play</string>
+    <string name="d_pause">Pause</string>
+    <string name="d_stop">Stop</string>
+    <string name="d_rewind">Rewind</string>
+    <string name="d_forward">Fast forward</string>
+    <string name="d_red">Red</string>
+    <string name="d_green">Green</string>
+    <string name="d_yellow">Yellow</string>
+    <string name="d_blue">Blue</string>
 </resources>

@@ -124,4 +124,21 @@
         <item quantity="one">%d tuş</item>
         <item quantity="other">%d tuş</item>
     </plurals>
+    <string name="d_vol_up">Sesi aç</string>
+    <string name="d_vol_dn">Sesi kıs</string>
+    <string name="d_ch_next">Sonraki kanal</string>
+    <string name="d_ch_prev">Önceki kanal</string>
+    <string name="d_up">Yukarı</string>
+    <string name="d_down">Aşağı</string>
+    <string name="d_left">Sol</string>
+    <string name="d_right">Sağ</string>
+    <string name="d_play">Oynat</string>
+    <string name="d_pause">Duraklat</string>
+    <string name="d_stop">Durdur</string>
+    <string name="d_rewind">Geri sar</string>
+    <string name="d_forward">İleri sar</string>
+    <string name="d_red">Kırmızı</string>
+    <string name="d_green">Yeşil</string>
+    <string name="d_yellow">Sarı</string>
+    <string name="d_blue">Mavi</string>
 </resources>

@@ -99,7 +99,7 @@ fun BrandsScreen(model: AppModel) = Page(
             }
             if (query.isEmpty()) {
                 val letters = groups.keys.toList()
-                LetterIndex(letters, Modifier.align(Alignment.CenterEnd)) { l ->
+                LetterIndex(letters, Modifier.align(Alignment.BottomEnd)) { l ->
                     var i = 1
                     for ((k, v) in groups) { if (k == l) break; i += v.size + 1 }
                     scope.launch { list.scrollToItem(i) }
@@ -141,7 +141,7 @@ private fun LetterIndex(letters: List<Char>, modifier: Modifier, jump: (Char) ->
         if (l != last) { last = l; jump(l) }
     }
     Column(
-        modifier.fillMaxHeight(0.86f).width(28.dp).clip(CircleShape).clearAndSetSemantics {}
+        modifier.fillMaxHeight(0.84f).width(28.dp).clip(CircleShape).clearAndSetSemantics {}
             .pointerInput(letters) { detectTapGestures { last = null; at(it.y, size.height) } }
             .pointerInput(letters) {
                 detectVerticalDragGestures(onDragStart = { last = null; at(it.y, size.height) }) { c, _ -> at(c.position.y, size.height) }
