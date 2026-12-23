@@ -104,7 +104,7 @@ The Android app has the same features (except the watch app) and one more: on ph
 Phones without one connect to the Flipper over Bluetooth like the iPhone app; reading a remote always
 needs the Flipper.
 
-**[Download the APK](https://github.com/bcanata/flipper-smart-ir-remote/releases?q=android-v&expanded=true)**
+**[Download the APK](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)**
 (releases tagged `android-v…`). Android 8.0 or newer. Allow installing apps from your browser when
 Android asks. Updates are not automatic: download the new APK and install it over the old one. Tested
 on one phone (Xiaomi Mi Note 10 Lite, Android 15); reports from others are welcome.
@@ -188,7 +188,7 @@ kullanılabilen bir `.ir` dosyası olarak kaydeder.
 - **Apple Watch:** Saat, iPhone olmadan Flipper'a doğrudan bağlanır; marka seçme, tarama, kumandadan okuma ve
   favoriler saatte de vardır. Flipper uygulamasının **0.12 veya üstü** sürümü gerekir.
 - **Android:** Kızılötesi vericisi olan telefonlarda (birçok Xiaomi, Redmi, POCO) Flipper olmadan da çalışır; diğerleri
-  Flipper'a Bluetooth ile bağlanır. [APK'yı indir](https://github.com/bcanata/flipper-smart-ir-remote/releases?q=android-v&expanded=true)
+  Flipper'a Bluetooth ile bağlanır. [APK'yı indir](https://github.com/bcanata/flipper-smart-ir-remote/releases/tag/android-v1.0.0)
   (`android-v…` etiketli sürümler, Android 8.0 ve üstü).
 - **Marka listesi:** Alfabetik; Sol/Sağ ile harf atlanır, OK ile yalnız o markanın kodları taranır.
 - **Kaydet:** `/ext/infrared/<ad>.ir`.
