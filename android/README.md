@@ -27,3 +27,7 @@ On a phone with an IR blaster, `./gradlew installDebug installDebugAndroidTest` 
 `adb shell am instrument -w dev.canata.smartir.test/dev.canata.smartir.IrProbe` measures how long a
 pattern the driver accepts. Some drivers refuse more than about 200 ms at once, so the app splits
 long signals at their frame gaps.
+
+With a Flipper on the *Phone link* screen (already allowed once in the app) and the phone's top edge
+5-10 cm from its IR window, add `-e test loop` (and `-e aim 5` for a carrier sweep): the phone
+transmits, the Flipper decodes, and the results come back over Bluetooth.

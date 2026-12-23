@@ -18,12 +18,18 @@ import kotlinx.coroutines.runBlocking
  * bildirmez; gercekten gonderilen kalip kendi suresi kadar bekletir, reddedilen hemen doner.
  */
 class IrProbe : Instrumentation() {
+    private var loop = false
+    private var aim = 0
+
     override fun onCreate(args: Bundle?) {
         super.onCreate(args)
+        loop = args?.getString("test") == "loop"
+        aim = args?.getString("aim")?.toIntOrNull() ?: 0
         start()
     }
 
     override fun onStart() {
+        if (loop) return finish(Activity.RESULT_OK, Bundle().apply { putString("sonuc", LoopProbe.run(targetContext, aim)) })
         val ir = targetContext.getSystemService(ConsumerIrManager::class.java)
         val out = StringBuilder("\n")
         fun send(name: String, hz: Int, t: IntArray) {
