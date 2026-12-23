@@ -28,7 +28,7 @@ cp app/build/outputs/bundle/release/app-release.aab "$AAB"
 jarsigner -keystore "$SMARTIR_KEYSTORE" -storepass:env SMARTIR_PW -sigalg SHA256withRSA -digestalg SHA-256 \
     "$AAB" "$ALIAS" >/dev/null
 
-"$BT/apksigner" verify --print-certs "$APK" | grep -E "SHA-256"
+"$BT/apksigner" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256)"
 jarsigner -verify "$AAB" | grep -m1 -i "verified"
 (cd dist && shasum -a 256 ./* | tee SHA256SUMS.txt)
 cat <<M
@@ -36,4 +36,5 @@ cat <<M
 GitHub taslagi (yayimlanmaz; --latest=false: "latest" Flipper uygulamasinda kalir):
   gh release create android-v$V android/$APK android/dist/SHA256SUMS.txt --draft --latest=false \\
     --title "Android v$V" --notes-file android/play/surum-notu.md
+Yayimlarken (web yerine): gh release edit android-v$V --draft=false --latest=false
 M

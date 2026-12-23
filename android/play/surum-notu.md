@@ -8,7 +8,8 @@ First Android release.
 Install: download the `.apk`, open it and allow installing from your browser when Android asks.
 
 Tested on a Xiaomi Mi Note 10 Lite with Android 15, with its own IR blaster and with a Flipper Zero.
-Not tested: phones without an IR blaster, Android 11 and older.
+Not tested yet: saving a remote to the Flipper, the "update the Flipper app" notice, dark theme, phones without an
+IR blaster, Android 11 and older.
 
 ---
 **Türkçe:** İlk Android sürümü. Telefonun kendi kızılötesi vericisiyle Flipper olmadan ya da Bluetooth ile Flipper
