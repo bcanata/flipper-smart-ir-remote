@@ -14,7 +14,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "dev.canata.smartir.IrProbe"
         versionCode = 1
-        versionName = "0.1"
+        versionName = "1.0.0"
     }
 
     androidResources { localeFilters += listOf("en", "tr") }
@@ -29,6 +29,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
+    // Play'e ozel sifreli bagimlilik blogu APK'ya girmesin
+    dependenciesInfo { includeInApk = false }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

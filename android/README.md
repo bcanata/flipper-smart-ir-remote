@@ -31,3 +31,19 @@ long signals at their frame gaps.
 With a Flipper on the *Phone link* screen (already allowed once in the app) and the phone's top edge
 5-10 cm from its IR window, add `-e test loop` (and `-e aim 5` for a carrier sweep): the phone
 transmits, the Flipper decodes, and the results come back over Bluetooth.
+
+## Release
+
+`android/surum.sh` runs the tests and lint, builds, signs and verifies the APK (GitHub) and the AAB
+(Google Play) into `android/dist/`. It asks for the key password in the terminal; the key file stays
+outside the repository:
+
+```bash
+SMARTIR_KEYSTORE=/path/to/smartir.jks ANDROID_HOME=... android/surum.sh
+```
+
+- Raise `versionCode` and `versionName` in `app/build.gradle.kts` first.
+- Tag Android releases `android-vX.Y.Z` and create them with `--latest=false`. The README, the
+  website and both phone apps link to `releases/latest` for the **Flipper** app.
+- GitHub and Google Play builds must be signed with the same key, otherwise one cannot update the
+  other.

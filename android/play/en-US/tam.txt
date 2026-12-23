@@ -1,0 +1,25 @@
+Lost the remote? Smart IR Remote finds the right infrared codes for your TV, audio system, projector or set-top box, then opens the whole remote on your phone.
+
+WHAT YOU NEED (one of these)
+• A phone with a built-in infrared transmitter (IR blaster), found on many Xiaomi, Redmi and POCO models. Nothing else is needed.
+• Or a Flipper Zero with the free, open-source Smart IR Remote app (link in the app). The phone connects to it over Bluetooth.
+Without either, you can look around in Demo mode, but nothing is transmitted.
+
+FIND YOUR REMOTE FAST
+• Pick the brand: only the code families that brand really uses are tried, usually a handful instead of hundreds.
+• Try all codes: brand unknown? Codes are sent one by one with Power, Mute or Volume as the test key. Pause, step back, resend.
+• Read a working remote (needs a Flipper Zero): point any remote at the Flipper and press a key. The matching remote opens.
+
+A REAL REMOTE ON YOUR PHONE
+Power, source, D-pad, volume and channel, number pad, playback and colour keys, laid out like the remote you lost.
+
+KEEP IT
+Add remotes to your favorites for one-tap access. With a Flipper Zero, you can also save them to its SD card.
+
+PRIVATE BY DESIGN
+No account, no ads, no tracking, no data collection. The app has no internet permission. Bluetooth is used only to talk to your own Flipper. Built-in codes come from the public-domain Flipper-IRDB.
+
+GOOD TO KNOW
+Air conditioners are not supported. Not every device is in the database.
+
+Free and open source (GPL-3.0). Smart IR Remote is an independent project and is not affiliated with Flipper Devices Inc. or any TV brand.
