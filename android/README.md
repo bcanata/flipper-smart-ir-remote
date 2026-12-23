@@ -43,6 +43,7 @@ SMARTIR_KEYSTORE=/path/to/smartir.jks ANDROID_HOME=... android/surum.sh
 ```
 
 - Raise `versionCode` and `versionName` in `app/build.gradle.kts` first.
+- After publishing, update the two Android release links in the main `README.md`.
 - Tag Android releases `android-vX.Y.Z` and create them with `--latest=false`. The README, the
   website and both phone apps link to `releases/latest` for the **Flipper** app.
 - GitHub and Google Play builds must be signed with the same key, otherwise one cannot update the
