@@ -132,7 +132,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private var link: IrLink = newLink()
     private var connecting: Job? = null
-    private var resume = false
 
     val isConnected get() = linkState is LinkState.Connected
 
@@ -297,4 +296,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() = link.disconnect()
+
+    private companion object {
+        /** Geri tusuyla cikilinca model yenilenir ama surec yasar: donuste yine baglan */
+        var resume = false
+    }
 }
