@@ -1,0 +1,25 @@
+Kumanda mı kayboldu? Smart IR Remote; TV, ses sistemi, projeksiyon ya da uydu alıcın için doğru kızılötesi kodları bulur ve kumandanın tamamını telefonunda açar.
+
+NE GEREKİYOR (ikisinden biri)
+• Kızılötesi vericisi olan bir telefon (birçok Xiaomi, Redmi ve POCO modelinde vardır). Başka bir şey gerekmez.
+• Ya da ücretsiz ve açık kaynak Smart IR Remote uygulaması kurulu bir Flipper Zero (bağlantı uygulamada). Telefon ona Bluetooth ile bağlanır.
+İkisi de yoksa Demo modu'nda gezebilirsin, ama sinyal gönderilmez.
+
+KUMANDANI HIZLA BUL
+• Markayı seç: yalnız o markanın gerçekten kullandığı kod aileleri denenir; yüzlerce yerine genelde birkaç tane.
+• Tüm kodları dene: marka bilinmiyor mu? Kodlar Power, Mute ya da Ses+ deneme tuşuyla sırayla gönderilir. Durdur, geri git, tekrar gönder.
+• Çalışan kumandadan oku (Flipper Zero gerekir): herhangi bir kumandayı Flipper'a doğrultup bir tuşa bas; eşleşen kumanda açılır.
+
+TELEFONUNDA GERÇEK BİR KUMANDA
+Power, kaynak, yön tuşları, ses ve kanal, rakamlar, oynatma ve renk tuşları; kaybettiğin kumanda gibi yerleşir.
+
+SAKLA
+Kumandaları tek dokunuşla açmak için favorilere ekle. Flipper Zero'n varsa SD kartına da kaydedebilirsin.
+
+GİZLİLİK ÖNCELİKLİ
+Hesap yok, reklam yok, takip yok, veri toplama yok. Uygulamanın internet izni bile yok. Bluetooth yalnız kendi Flipper'ınla konuşmak için kullanılır. Dahili kodlar kamu malı Flipper-IRDB'den gelir.
+
+BİLMEKTE FAYDA VAR
+Klimalar desteklenmez. Her cihaz veritabanında bulunmayabilir.
+
+Ücretsiz ve açık kaynak (GPL-3.0). Smart IR Remote bağımsız bir projedir; Flipper Devices Inc. ya da herhangi bir TV markasıyla bağlantılı değildir.
