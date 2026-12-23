@@ -56,17 +56,33 @@ class IrEncoderTest {
 }
 
 class PhonePatternTest {
+    private fun joined(c: List<PhoneChunk>) = c.flatMap { it.timings.dropLast(1) + (it.timings.last() + it.gapUs) }
+
     @Test
-    fun `patterns fit the Android limits and long captures end at a frame gap`() {
-        for (d in TestDb.all.values) for (s in d.allRawSignals()) {
+    fun `patterns fit the phone limits and keep the original timings`() {
+        val raw = TestDb.all.values.flatMap { it.allRawSignals() }
+        var split = 0
+        var tooLong = 0
+        for (s in raw) {
             val p = IrEncoder.encode(s)!!
-            val t = p.forPhone()
-            assertEquals(0, t.size % 2)
-            assertTrue(t.isNotEmpty() && t.all { it > 0 } && t.sumOf { it.toLong() } < 2_000_000)
-            if (p.durationUs < 1_800_000) assertTrue(t.size >= p.timings.size)
-            else assertTrue("${t.last()}", t.last() >= 8_000)
+            val c = p.forPhone()
+            assertTrue(c.isNotEmpty() && c.all { it.timings.size % 2 == 0 && it.timings.all { t -> t > 0 } })
+            if (c.any { it.timings.sum() > 200_000 }) tooLong++
+            val j = joined(c)
+            assertTrue(j.sumOf { it.toLong() } < 1_900_000)
+            val n = minOf(j.size, p.timings.size)
+            assertEquals(p.timings.take(n), j.take(n))
+            if (p.durationUs < 1_800_000) assertTrue(j.size >= p.timings.size)
+            if (c.size > 1) split++
         }
-        val nec = IrEncoder.encode("NEC", 4, 8)!!
-        assertArrayEquals(nec.timings, nec.forPhone().copyOf(nec.timings.size))
+        assertTrue("$split", split > 400)
+        assertEquals(3, tooLong) // Bell_Sat_CAN: 225 ms suren, araliksiz uc tus
+    }
+
+    @Test
+    fun `minimum frame counts match the Flipper`() {
+        fun frames(protocol: String) = IrEncoder.encode(protocol, 1, 2)!!.timings.toList().chunked(2).count { it.size < 2 || it[1] >= 10_000 }
+        assertEquals(3, frames("SIRC")); assertEquals(3, frames("SIRC15")); assertEquals(3, frames("SIRC20"))
+        assertEquals(2, frames("Pioneer")); assertEquals(1, frames("NEC")); assertEquals(1, frames("Samsung32"))
     }
 }

@@ -22,3 +22,8 @@ Needs JDK 17+ and the Android SDK (platform 36); set `ANDROID_HOME`.
 
 The encoder tests compare every bundled code with timings produced by the Flipper firmware's own C
 encoders. `tools/ir_referans/uret.sh` regenerates that reference file.
+
+On a phone with an IR blaster, `./gradlew installDebug installDebugAndroidTest` followed by
+`adb shell am instrument -w dev.canata.smartir.test/dev.canata.smartir.IrProbe` measures how long a
+pattern the driver accepts. Some drivers refuse more than about 200 ms at once, so the app splits
+long signals at their frame gaps.

@@ -33,6 +33,15 @@ class PhoneIr(context: Context) {
         val p = IrEncoder.encode(s, toggle) ?: throw LinkException(LinkError.UNSUPPORTED)
         // RC5/RC6: her basis yeni bir basis sayilsin (Flipper'da toggle hep 0'dir)
         if (s is IrSignal.Parsed && IrEncoder.hasToggle(s.protocol)) toggle = !toggle
-        withContext(Dispatchers.IO) { manager!!.transmit(p.frequency, p.forPhone()) }
+        withContext(Dispatchers.IO) {
+            for (c in p.forPhone()) {
+                val start = System.nanoTime()
+                manager!!.transmit(p.frequency, c.timings)
+                // transmit bazi telefonlarda sinyal bitmeden doner; sureyi bastan say
+                val end = start + (c.timings.sumOf { it.toLong() } + c.gapUs) * 1000
+                val left = end - System.nanoTime()
+                if (left > 0) Thread.sleep(left / 1_000_000, (left % 1_000_000).toInt())
+            }
+        }
     }
 }

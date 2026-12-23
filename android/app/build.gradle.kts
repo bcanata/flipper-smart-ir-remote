@@ -12,6 +12,7 @@ android {
         applicationId = "dev.canata.smartir"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "dev.canata.smartir.IrProbe"
         versionCode = 1
         versionName = "0.1"
     }

@@ -77,6 +77,7 @@ class FlipperLink(private val context: Context) : IrLink {
             val g = gatt ?: throw LinkException(LinkError.NOT_CONNECTED)
             call(Op.MTU, 5000) { g.requestMtu(247) }
             call(Op.DISCOVER, 10_000) { g.discoverServices() }
+            Log.d(TAG, "servis sayisi ${g.services.size}, mtu=$mtu")
             val s = g.getService(SERVICE) ?: throw LinkException(LinkError.BAD_RESPONSE)
             val tx = s.getCharacteristic(TX) ?: throw LinkException(LinkError.BAD_RESPONSE)
             val r = s.getCharacteristic(RX) ?: throw LinkException(LinkError.BAD_RESPONSE)
@@ -104,6 +105,7 @@ class FlipperLink(private val context: Context) : IrLink {
             override fun onScanResult(type: Int, r: ScanResult) {
                 val name = r.scanRecord?.deviceName ?: return
                 if (name.startsWith(NAME_PREFIX) && !found.isCompleted) {
+                    Log.d(TAG, "bulundu, rssi=${r.rssi}")
                     deviceName = name
                     found.complete(r.device)
                 }
@@ -140,6 +142,7 @@ class FlipperLink(private val context: Context) : IrLink {
 
     /** PIN'siz eslesme; sistem kullaniciya kendi eslesme penceresini gosterebilir. */
     private suspend fun bond(dev: BluetoothDevice) {
+        Log.d(TAG, "eslesme durumu ${dev.bondState}")
         if (dev.bondState == BluetoothDevice.BOND_BONDED) return
         if (dev.bondState == BluetoothDevice.BOND_NONE && !dev.createBond()) throw LinkException(LinkError.PAIRING)
         withTimeoutOrNull(30_000) {
@@ -152,6 +155,7 @@ class FlipperLink(private val context: Context) : IrLink {
                 delay(150)
             }
         } ?: throw LinkException(LinkError.PAIRING)
+        Log.d(TAG, "eslesti")
     }
 
     /** Korumali RX'e bir PING yazar: baglantinin sifreli oldugunu dogrular. */
@@ -187,6 +191,7 @@ class FlipperLink(private val context: Context) : IrLink {
                 val f = request(Msg.HELLO, Codec.hello(CLIENT_NAME, token))
                 val info = HelloInfo.parse(f.payload).takeIf { f.type == Msg.HELLO_RESP }
                     ?: throw LinkException(LinkError.BAD_RESPONSE)
+                Log.d(TAG, "HELLO onay=${info.approval} surum=${info.appVersion}")
                 when (info.approval) {
                     HelloInfo.Approval.APPROVED -> {
                         info.newToken?.let {
@@ -264,8 +269,9 @@ class FlipperLink(private val context: Context) : IrLink {
         try {
             if (op != Op.CONNECT && gatt == null) throw LinkException(LinkError.NOT_CONNECTED)
             if (!start()) throw LinkException(LinkError.NOT_CONNECTED)
-            return withTimeout(timeout) { w.done.await() }
+            return withTimeout(timeout) { w.done.await() }.also { if (!ready) Log.d(TAG, "$op durum=$it") }
         } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "$op zaman asimi")
             throw LinkException(LinkError.TIMEOUT)
         } finally {
             if (waiter === w) waiter = null

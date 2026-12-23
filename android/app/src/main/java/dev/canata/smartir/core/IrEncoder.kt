@@ -147,27 +147,47 @@ object IrEncoder {
     }
 }
 
+/** Tek seferde gonderilecek kalip (bosluk ile biter) ve ardindan beklenecek sure */
+class PhoneChunk(val timings: IntArray, val gapUs: Int)
+
 /**
- * ConsumerIrManager icin uygun kalip: toplam 2 saniyenin altinda, sifir sure yok, bosluk ile
- * biter (bazi suruculer tek sayida sureyi kabul etmez). Uzun ham kayitlar bir cerceve
- * araligindan kesilir; bunlar ayni cercevenin tekrarlaridir.
+ * ConsumerIrManager icin kalip. Toplam 2 saniyenin altinda tutulur ve uzun sinyaller cerceve
+ * araliklarindan bolunur: bazi suruculer (Mi Note 10 Lite'ta olculdu) 200 ms civarindan uzun
+ * kaliplari reddeder. Uzun ham kayitlarin sonu kesilirse kaybolan, ayni cercevenin tekrarlaridir.
  */
-fun IrPattern.forPhone(maxUs: Long = 1_900_000): IntArray {
+fun IrPattern.forPhone(maxUs: Long = 1_900_000, chunkUs: Long = 150_000): List<PhoneChunk> {
     val t = IntArray(timings.size + timings.size % 2) { timings.getOrElse(it) { END_GAP_US }.coerceAtLeast(1) }
-    if (t.sumOf { it.toLong() } <= maxUs) return t
-    var sum = 0L
-    var end = 0
-    var frameEnd = 0
-    for (i in t.indices) {
-        sum += t[i]
-        if (sum > maxUs) break
-        if (i % 2 == 1) {
-            end = i + 1
-            if (t[i] >= FRAME_GAP_US) frameEnd = end
-        }
+    // Isaret + bosluk ciftlerinden cerceveler
+    val frames = mutableListOf<IntRange>()
+    var from = 0
+    for (i in 1 until t.size step 2) if (t[i] >= FRAME_GAP_US || i == t.lastIndex) {
+        frames += from..i
+        from = i + 1
     }
-    return t.copyOf(if (frameEnd > 0) frameEnd else end)
+    fun us(r: IntRange) = r.sumOf { t[it].toLong() }
+    val out = mutableListOf<PhoneChunk>()
+    var total = 0L
+    var cur: IntRange? = null
+    fun flush() {
+        val r = cur ?: return
+        val p = t.copyOfRange(r.first, r.last + 1)
+        // Aradaki uzun boslugu surucuye degil zamanlayiciya birak
+        val gap = (p.last() - TAIL_US).coerceAtLeast(0)
+        p[p.lastIndex] -= gap
+        out += PhoneChunk(p, gap)
+        cur = null
+    }
+    for (f in frames) {
+        if (total + us(f) > maxUs) break
+        total += us(f)
+        val c = cur
+        if (c != null && us(c.first..f.last) > chunkUs) flush()
+        cur = (cur?.first ?: f.first)..f.last
+    }
+    flush()
+    return out
 }
 
 private const val END_GAP_US = 10_000
 private const val FRAME_GAP_US = 8_000
+private const val TAIL_US = 1_000
