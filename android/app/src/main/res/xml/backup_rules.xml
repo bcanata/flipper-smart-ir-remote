@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flipper onay belirtecleri yalniz bu cihazda kalir -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="flipper_tokens.xml" />
+</full-backup-content>

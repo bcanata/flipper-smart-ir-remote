@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kumanda ve kizilotesi dalgalari -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M47,46h14a5,5 0,0 1,5 5v25a5,5 0,0 1,-5 5h-14a5,5 0,0 1,-5 -5v-25a5,5 0,0 1,5 -5z M54,51a4,4 0,1 0,0.01 0z M48,64h4v4h-4z M56,64h4v4h-4z M48,71h4v4h-4z M56,71h4v4h-4z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M47,40a10,10 0,0 1,14 0" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M40,33a20,20 0,0 1,28 0" />
+</vector>
