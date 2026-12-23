@@ -138,7 +138,8 @@ ufbt                 # build -> dist/uni_ir.fap
 ufbt launch          # install & run on a connected Flipper
 ```
 
-Developed and tested on **Unleashed** firmware (`unlshd-097`); CI builds it against both the Unleashed and the official release SDK. The app has been exercised on a real
+Developed and tested on **Unleashed** firmware (`unlshd-097`); it also runs on **RogueMaster** with the
+Unleashed build. CI builds it against the Unleashed, Momentum and official release SDKs (the last two are not tested on a device). The app has been exercised on a real
 Flipper (scan, identify screen, brand list, save, explorer), but the codes have **not yet been
 verified against many real TVs** — reports are welcome.
 

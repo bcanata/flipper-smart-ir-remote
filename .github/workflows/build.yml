@@ -13,6 +13,9 @@ jobs:
           - name: Unleashed (release)
             sdk-index-url: https://up.unleashedflip.com/directory.json
             sdk-channel: release
+          - name: Momentum (release)
+            sdk-index-url: https://up.momentum-fw.dev/firmware/directory.json
+            sdk-channel: release
           - name: Official (release)
             sdk-channel: release
     name: ${{ matrix.name }}
@@ -26,5 +29,5 @@ jobs:
           sdk-index-url: ${{ matrix.sdk-index-url }}
       - uses: actions/upload-artifact@v4
         with:
-          name: uni_ir-${{ matrix.name == 'Official (release)' && 'official' || 'unleashed' }}
+          name: uni_ir-${{ matrix.name == 'Official (release)' && 'official' || matrix.name == 'Momentum (release)' && 'momentum' || 'unleashed' }}
           path: ${{ steps.build.outputs.fap-artifacts }}
