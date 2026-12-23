@@ -142,4 +142,15 @@
     <string name="d_green">Green</string>
     <string name="d_yellow">Yellow</string>
     <string name="d_blue">Blue</string>
+    <string name="extended_title">More codes on your Flipper: %1$s</string>
+    <string name="extended_text">Copy them to this phone (%1$d KB)</string>
+    <string name="keep_close">Keep the Flipper close…</string>
+    <string name="get">Get</string>
+    <string name="extended_installed">Extended codes installed</string>
+    <string name="wait_download">Wait until the download finishes</string>
+    <string name="code_database">Code database</string>
+    <string name="db_extended">Extended</string>
+    <string name="db_builtin">Built-in</string>
+    <string name="outdated_title">Update the Flipper app</string>
+    <string name="outdated_text">Remotes work, but some features need the latest Smart IR Remote on the Flipper.</string>
 </resources>

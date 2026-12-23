@@ -18,11 +18,14 @@ import android.os.Build
 import android.util.Base64
 import android.util.Log
 import dev.canata.smartir.core.Codec
+import dev.canata.smartir.core.DbFileInfo
 import dev.canata.smartir.core.Frame
 import dev.canata.smartir.core.HelloInfo
 import dev.canata.smartir.core.IrEvent
 import dev.canata.smartir.core.IrSignal
 import dev.canata.smartir.core.Msg
+import dev.canata.smartir.core.Reader
+import dev.canata.smartir.core.crc32
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
@@ -229,6 +232,28 @@ class FlipperLink(private val context: Context) : IrLink {
         if (p.size <= 3) return name
         val n = p[2].toInt() and 0xFF
         return String(p, 3, minOf(n, p.size - 3)).removeSuffix(".ir")
+    }
+
+    override suspend fun dbInfo(): List<DbFileInfo> {
+        val f = request(Msg.DB_INFO)
+        return DbFileInfo.parse(f.payload).takeIf { f.type == Msg.DB_INFO_RESP } ?: throw LinkException(LinkError.BAD_RESPONSE)
+    }
+
+    override suspend fun downloadDatabase(info: DbFileInfo, progress: (Float) -> Unit): ByteArray {
+        val out = ByteArray(info.size.toInt())
+        var ofs = 0
+        while (ofs < out.size) {
+            val f = request(Msg.DB_READ, Codec.dbRead(info.category, ofs))
+            val n = minOf(f.payload.size - 4, out.size - ofs)
+            if (f.type != Msg.DB_DATA || n <= 0 || Reader(f.payload).u32() != ofs.toLong()) {
+                throw LinkException(LinkError.BAD_RESPONSE)
+            }
+            f.payload.copyInto(out, ofs, 4, 4 + n)
+            ofs += n
+            progress(ofs.toFloat() / out.size)
+        }
+        if (crc32(out) != info.crc32) throw LinkException(LinkError.BAD_RESPONSE)
+        return out
     }
 
     // ---- Istek / yanit

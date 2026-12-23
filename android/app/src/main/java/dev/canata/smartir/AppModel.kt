@@ -13,6 +13,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.canata.smartir.core.Brand
 import dev.canata.smartir.core.CodeRef
+import dev.canata.smartir.core.DbFileInfo
+import dev.canata.smartir.core.DbFiles
 import dev.canata.smartir.core.DeviceCategory
 import dev.canata.smartir.core.Favorite
 import dev.canata.smartir.core.FavoritesJson
@@ -30,8 +32,10 @@ import dev.canata.smartir.link.LinkException
 import dev.canata.smartir.link.PhoneIr
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface LinkState {
     data object Disconnected : LinkState
@@ -58,6 +62,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val favoritesFile = File(app.filesDir, "favorites.json")
 
+    /** Indirilenler Flipper'dan yeniden alinabilir: yedege girmez */
+    private val dbFiles = DbFiles(File(app.noBackupFilesDir, "db")) { c -> app.assets.open(c.fileName).use { it.readBytes() } }
+
     val phoneIr = PhoneIr(app)
 
     var onboarded by mutableStateOf(prefs.getBoolean("onboarded", false))
@@ -70,6 +77,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var category by mutableStateOf(DeviceCategory.of(prefs.getString("category", null)))
         private set
+    /** Flipper'dan indirilmis surumu kullanilan kategoriler */
+    var usingExtended by mutableStateOf(dbFiles.installed())
+        private set
+    /** Flipper'da paketteki surumden farkli veritabani olan kategoriler */
+    var extended by mutableStateOf(emptyMap<DeviceCategory, DbFileInfo>())
+        private set
+    var downloadProgress by mutableStateOf<Float?>(null)
+        private set
+    /** Flipper uygulamasinin protokol surumu (bagliyken) */
+    private var flipperProtocol by mutableStateOf<Int?>(null)
+    val flipperOutdated get() = isConnected && !demo && (flipperProtocol ?: DB_PROTOCOL) < DB_PROTOCOL
     var database by mutableStateOf(open(category))
         private set
     var favorites by mutableStateOf(loadFavorites())
@@ -125,8 +143,57 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (on) connect()
     }
 
-    private fun open(c: DeviceCategory) =
-        IrDatabase(getApplication<Application>().assets.open(c.fileName).use { it.readBytes() })
+    private fun open(c: DeviceCategory): IrDatabase {
+        val (db, ext) = dbFiles.open(c)
+        usingExtended = if (ext) usingExtended + c else usingExtended - c
+        return db
+    }
+
+    // ---- Genisletilmis veritabani
+
+    private suspend fun refreshExtended() {
+        if ((flipperProtocol ?: 0) < DB_PROTOCOL) { extended = emptyMap(); return }
+        extended = try {
+            val infos = link.dbInfo()
+            withContext(Dispatchers.IO) { dbFiles.pending(infos) }
+        } catch (e: LinkException) {
+            Log.w("AppModel", "veritabani bilgisi: $e")
+            emptyMap()
+        }
+    }
+
+    /** Secili kategorinin genisletilmis veritabanini Flipper'dan indirir */
+    fun downloadExtended() {
+        val c = category
+        val info = extended[c] ?: return
+        if (downloadProgress != null) return
+        downloadProgress = 0f
+        viewModelScope.launch {
+            try {
+                val data = link.downloadDatabase(info) { downloadProgress = it }
+                withContext(Dispatchers.IO) { dbFiles.install(c, data) }
+                extended = extended - c
+                usingExtended = usingExtended + c
+                if (c == category) database = open(c)
+                toast = Text(R.string.extended_installed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("AppModel", "indirme: $e")
+                toast = message(e)
+            } finally {
+                downloadProgress = null
+            }
+        }
+    }
+
+    /** Indirileni silip paketteki surume doner */
+    fun removeExtended(c: DeviceCategory) {
+        dbFiles.remove(c)
+        usingExtended = usingExtended - c
+        if (c == category) database = open(c)
+        if (isConnected) viewModelScope.launch { refreshExtended() }
+    }
 
     // ---- Flipper baglantisi
 
@@ -144,6 +211,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             ui {
                 if (isConnected) {
                     linkState = LinkState.Disconnected
+                    extended = emptyMap()
                     toast = Text(R.string.flipper_lost)
                 }
             }
@@ -159,7 +227,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try {
                 link.connect()
                 val h = link.hello()
+                flipperProtocol = h.protocolVersion
                 linkState = LinkState.Connected(link.deviceName ?: h.deviceName)
+                refreshExtended()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -175,6 +245,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         connecting = null
         link.disconnect()
         awaitingApproval = false
+        extended = emptyMap()
         linkState = LinkState.Disconnected
     }
 
@@ -182,7 +253,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Flipper tek baglanti kabul eder: arka plandayken baska cihaza birak */
     fun enterBackground() {
-        if (!isConnected || demo) return
+        if (!isConnected || demo || downloadProgress != null) return
         resume = true
         disconnect()
     }
@@ -204,6 +275,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (!phoneIr.supports(s)) { toast = Text(R.string.freq_unsupported); return false }
                 phoneIr.send(s)
             } else {
+                if (downloadProgress != null) { toast = Text(R.string.wait_download); return false }
                 if (!isConnected) { toast = Text(R.string.connect_first); return false }
                 link.send(s)
             }
@@ -300,5 +372,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** Geri tusuyla cikilinca model yenilenir ama surec yasar: donuste yine baglan */
         var resume = false
+
+        /** Veritabani indirmek icin gereken en dusuk protokol */
+        const val DB_PROTOCOL = 2
     }
 }

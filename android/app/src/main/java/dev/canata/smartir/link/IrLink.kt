@@ -1,5 +1,6 @@
 package dev.canata.smartir.link
 
+import dev.canata.smartir.core.DbFileInfo
 import dev.canata.smartir.core.HelloInfo
 import dev.canata.smartir.core.IrEvent
 import dev.canata.smartir.core.IrSignal
@@ -27,6 +28,9 @@ interface IrLink {
     suspend fun listen(on: Boolean)
     /** Flipper'in kullandigi gercek ad doner (ad varsa _2 gibi ek alir). */
     suspend fun writeFile(name: String, contents: ByteArray, favorite: Boolean): String
+    suspend fun dbInfo(): List<DbFileInfo>
+    /** Boyut ya da saglama tutmazsa hata verir. */
+    suspend fun downloadDatabase(info: DbFileInfo, progress: (Float) -> Unit): ByteArray
     fun disconnect()
 }
 
@@ -52,5 +56,8 @@ class DemoLink(private val scope: CoroutineScope) : IrLink {
         delay(300)
         return name
     }
+    override suspend fun dbInfo() = emptyList<DbFileInfo>()
+    override suspend fun downloadDatabase(info: DbFileInfo, progress: (Float) -> Unit) =
+        throw LinkException(LinkError.UNSUPPORTED)
     override fun disconnect() { fake?.cancel() }
 }

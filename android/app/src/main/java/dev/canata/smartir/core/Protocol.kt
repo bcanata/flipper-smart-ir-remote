@@ -14,8 +14,12 @@ object Msg {
     const val FILE_DATA = 0x06
     const val FILE_END = 0x07
     const val PING = 0x08
+    const val DB_INFO = 0x09
+    const val DB_READ = 0x0A
     const val RESULT = 0x80
     const val HELLO_RESP = 0x81
+    const val DB_INFO_RESP = 0x82
+    const val DB_DATA = 0x83
     const val IR_EVENT = 0x90
 }
 
@@ -27,6 +31,11 @@ object Codec {
     /** Bir SEND_RAW cercevesine sigan sure sayisi */
     const val RAW_CHUNK = (MAX_PAYLOAD - 9) / 2
     const val RAW_MAX = 1024
+
+    fun dbRead(category: Int, offset: Int, length: Int = MAX_PAYLOAD - 4): ByteArray = byteArrayOf(
+        category.toByte(), offset.toByte(), (offset shr 8).toByte(), (offset shr 16).toByte(), (offset shr 24).toByte(),
+        length.toByte(), (length shr 8).toByte(),
+    )
 
     fun crc8(d: ByteArray, from: Int, n: Int): Int {
         var crc = 0

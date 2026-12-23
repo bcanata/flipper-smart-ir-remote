@@ -32,8 +32,9 @@ import dev.canata.smartir.AppModel
 import dev.canata.smartir.BuildConfig
 import dev.canata.smartir.R
 import dev.canata.smartir.Sender
+import dev.canata.smartir.core.DeviceCategory
 
-private const val RELEASES = "https://github.com/bcanata/flipper-smart-ir-remote/releases/latest"
+const val RELEASES = "https://github.com/bcanata/flipper-smart-ir-remote/releases/latest"
 private const val PRIVACY = "https://smartir.canata.dev/privacy"
 private const val SUPPORT = "https://smartir.canata.dev/support"
 
@@ -118,6 +119,22 @@ fun SettingsScreen(model: AppModel) = Page(
                     },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        Card {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.code_database), Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.SemiBold)
+                for (c in DeviceCategory.entries) {
+                    val ext = c in model.usingExtended
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(c.title), Modifier.weight(1f))
+                        Text(
+                            stringResource(if (ext) R.string.db_extended else R.string.db_builtin),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (ext) TextButton({ model.removeExtended(c) }) { Text(stringResource(R.string.remove)) }
+                    }
+                }
             }
         }
         Card {

@@ -195,8 +195,8 @@ class IrDatabase(bytes: ByteArray) {
         return String(ByteArray(n) { b.get(o + it) }, Charsets.UTF_8)
     }
 
-    private companion object {
-        const val HEADER = 128
+    companion object {
+        private const val HEADER = 128
         const val VERSION = 4
     }
 }

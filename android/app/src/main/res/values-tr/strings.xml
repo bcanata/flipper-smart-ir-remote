@@ -141,4 +141,15 @@
     <string name="d_green">Yeşil</string>
     <string name="d_yellow">Sarı</string>
     <string name="d_blue">Mavi</string>
+    <string name="extended_title">Flipper\'da daha fazla kod var: %1$s</string>
+    <string name="extended_text">Bu telefona kopyala (%1$d KB)</string>
+    <string name="keep_close">Flipper\'ı yakında tut…</string>
+    <string name="get">Al</string>
+    <string name="extended_installed">Genişletilmiş kodlar yüklendi</string>
+    <string name="wait_download">İndirme bitene kadar bekle</string>
+    <string name="code_database">Kod veritabanı</string>
+    <string name="db_extended">Genişletilmiş</string>
+    <string name="db_builtin">Dahili</string>
+    <string name="outdated_title">Flipper uygulamasını güncelle</string>
+    <string name="outdated_text">Kumandalar çalışır; bazı özellikler için Flipper\'da en yeni Smart IR Remote gerekir.</string>
 </resources>

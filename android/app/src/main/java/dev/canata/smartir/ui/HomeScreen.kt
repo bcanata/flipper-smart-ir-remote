@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
@@ -32,11 +33,13 @@ import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material.icons.rounded.WifiTetheringOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -44,6 +47,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -67,6 +73,7 @@ import dev.canata.smartir.LinkState
 import dev.canata.smartir.R
 import dev.canata.smartir.Screen
 import dev.canata.smartir.Sender
+import dev.canata.smartir.core.DbFileInfo
 import dev.canata.smartir.core.DeviceCategory
 import dev.canata.smartir.core.Favorite
 
@@ -81,6 +88,7 @@ fun HomeScreen(model: AppModel) = Page(
     ) {
         if (model.phoneIr.available && !model.demo) SenderSwitch(model)
         Hero(model)
+        if (model.flipperOutdated) OutdatedNotice()
 
         if (model.favorites.isNotEmpty()) {
             Heading(stringResource(R.string.my_remotes))
@@ -96,6 +104,8 @@ fun HomeScreen(model: AppModel) = Page(
             }
         }
 
+        model.extended[model.category]?.let { ExtendedCard(model, it) }
+
         Heading(stringResource(R.string.find_remote))
         ActionRow(
             Icons.Rounded.Search, Color(0xFF2B7DE9), stringResource(R.string.pick_brand),
@@ -109,6 +119,50 @@ fun HomeScreen(model: AppModel) = Page(
             stringResource(R.string.read_remote_text),
         ) { model.go(Screen.Identify) }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Flipper'da paketteki surumden daha genis bir veritabani varsa indirmeyi onerir */
+@Composable
+private fun ExtendedCard(model: AppModel, info: DbFileInfo) = Card {
+    val p = model.downloadProgress
+    val view = LocalView.current
+    DisposableEffect(p != null) {
+        view.keepScreenOn = p != null
+        onDispose { view.keepScreenOn = false }
+    }
+    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).background(Color(0xFF4B4FC4), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Download, null, tint = Color.White)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.extended_title, stringResource(model.category.title)), fontWeight = FontWeight.SemiBold)
+            if (p != null) LinearProgressIndicator({ p }, Modifier.fillMaxWidth())
+            Text(
+                if (p != null) stringResource(R.string.keep_close)
+                else stringResource(R.string.extended_text, (info.size / 1024).toInt()),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (p == null) {
+            Spacer(Modifier.width(10.dp))
+            Button({ model.downloadExtended() }) { Text(stringResource(R.string.get)) }
+        }
+    }
+}
+
+/** Flipper'daki uygulama bu surumden eski */
+@Composable
+private fun OutdatedNotice() = Card {
+    val open = LocalUriHandler.current
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+        Text(stringResource(R.string.outdated_title), fontWeight = FontWeight.SemiBold)
+        Text(
+            stringResource(R.string.outdated_text), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton({ open.openUri(RELEASES) }) { Text(stringResource(R.string.welcome_download)) }
     }
 }
 
