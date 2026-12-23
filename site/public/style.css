@@ -81,3 +81,8 @@ footer a { color: var(--muted); }
   .grid { grid-template-columns: 1fr; }
   nav a.hide-sm { display: none; }
 }
+
+/* Apple Watch */
+.watches { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px; margin: 28px 0 14px; }
+.watches img { width: 200px; height: auto; border: 7px solid #26262a; border-radius: 48px; background: #000; }
+@media (max-width: 760px) { .watches { gap: 12px; } .watches img { width: 30%; min-width: 100px; border-width: 4px; border-radius: 26px; } }
