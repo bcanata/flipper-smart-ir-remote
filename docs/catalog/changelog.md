@@ -1,3 +1,6 @@
+v0.13:
+- Remove a remote from the favorites: hold OK in the Favorites menu, or use the last item of the opened remote
+
 v0.12:
 - Apple Watch support
 - New phones and watches must be allowed once on the Flipper

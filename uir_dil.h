@@ -77,6 +77,11 @@ typedef enum {
     Y_FAV_EKLE,
     Y_FAV_YOK,
     Y_FAV_EKLENDI,
+    Y_FAV_CIKAR,
+    Y_FAV_SORU,
+    Y_FAV_NOT,
+    Y_FAV_VAZGEC,
+    Y_FAV_EVET,
     Y_SAYISI,
 } YaziId;
 
@@ -147,6 +152,11 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_FAV_EKLE] = "[ * Add to favorites ]",
     [Y_FAV_YOK] = "No IR favorites yet",
     [Y_FAV_EKLENDI] = "* Favorite: %s",
+    [Y_FAV_CIKAR] = "[ Remove favorite ]",
+    [Y_FAV_SORU] = "Remove favorite?",
+    [Y_FAV_NOT] = "The .ir file is kept",
+    [Y_FAV_VAZGEC] = "Cancel",
+    [Y_FAV_EVET] = "Remove",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -216,6 +226,11 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_FAV_EKLE] = "[ * Favorilere ekle ]",
     [Y_FAV_YOK] = "Henuz IR favorisi yok",
     [Y_FAV_EKLENDI] = "* Favori: %s",
+    [Y_FAV_CIKAR] = "[ Favoriden cikar ]",
+    [Y_FAV_SORU] = "Favoriden cikar?",
+    [Y_FAV_NOT] = ".ir dosyasi silinmez",
+    [Y_FAV_VAZGEC] = "Vazgec",
+    [Y_FAV_EVET] = "Cikar",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */

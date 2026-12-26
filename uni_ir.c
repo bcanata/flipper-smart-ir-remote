@@ -22,6 +22,7 @@
 #include <gui/modules/menu.h>
 #include <gui/modules/submenu.h>
 #include <gui/modules/text_input.h>
+#include <gui/modules/dialog_ex.h>
 #include <notification/notification_messages.h>
 #include <storage/storage.h>
 #include <flipper_format/flipper_format.h>
@@ -70,7 +71,9 @@ uint8_t uir_dil = DilEn;
 #define MENU_KAYDET  1000
 #define MENU_GEZGIN  1001
 #define MENU_FAVORI  1002
+#define MENU_FAV_CIKAR 1003
 #define FAV_YOL      EXT_PATH("favorites.txt")
+#define FAV_GECICI   EXT_PATH("favorites.uir.tmp")
 #define FAV_MAX      32
 
 typedef enum {
@@ -80,6 +83,7 @@ typedef enum {
     VMarka,
     VBag,
     VFav,
+    VFavSor,
     VTani,
     VGezgin,
     VAd,
@@ -230,6 +234,9 @@ typedef struct {
     Submenu* fav_menu;
     FuriString* fav_yol[FAV_MAX];
     uint8_t fav_say;
+    uint8_t fav_sec; /* acik ya da cikarilmak istenen favori */
+    DialogEx* fav_sor;
+    char fav_soru[72];
     bool kayit_favori; /* kaydettikten sonra favorilere de ekle */
     bool dosya_kumanda; /* acik kumanda bir .ir dosyasindan okundu */
     FuriString* kayit_yol;
@@ -510,6 +517,35 @@ static bool fav_ekle(App* a, const char* yol) {
     return ok;
 }
 
+/* Yolu favorilerden cikarir, diger satirlara (.sub, .nfc ...) dokunmaz; .ir dosyasi durur.
+ * Yeni liste once gecici dosyaya tam yazilir; yazma yarim kalirsa asil liste degismez. */
+static bool fav_cikar(App* a, const char* yol) {
+    File* o = storage_file_alloc(a->storage);
+    File* n = storage_file_alloc(a->storage);
+    FuriString* satir = furi_string_alloc();
+    bool bulundu = false;
+    bool ok = storage_file_open(o, FAV_YOL, FSAM_READ, FSOM_OPEN_EXISTING) &&
+              storage_file_open(n, FAV_GECICI, FSAM_WRITE, FSOM_CREATE_ALWAYS);
+    while(ok && fav_satir_oku(o, satir)) {
+        if(furi_string_equal_str(satir, yol)) {
+            bulundu = true;
+            continue;
+        }
+        furi_string_push_back(satir, '\n');
+        size_t k = furi_string_size(satir);
+        ok = storage_file_write(n, furi_string_get_cstr(satir), k) == k;
+    }
+    if(ok) ok = storage_file_eof(o) && storage_file_get_error(o) == FSE_OK; /* okuma hatasi dosya sonu sanilmasin */
+    storage_file_close(o);
+    if(!storage_file_close(n)) ok = false;
+    storage_file_free(o);
+    storage_file_free(n);
+    furi_string_free(satir);
+    if(ok && bulundu) return storage_common_rename(a->storage, FAV_GECICI, FAV_YOL) == FSE_OK;
+    storage_common_remove(a->storage, FAV_GECICI);
+    return false;
+}
+
 static void kumanda_menu_kur(App* a) {
     submenu_reset(a->kumanda);
     UirSet st;
@@ -528,6 +564,7 @@ static void kumanda_menu_kur(App* a) {
     }
     for(uint16_t i = 0; i < a->tus_say; i++)
         submenu_add_item(a->kumanda, a->tus[i].ad, i, kumanda_submenu_cb, a);
+    if(a->dosya_kumanda) submenu_add_item(a->kumanda, Y(Y_FAV_CIKAR), MENU_FAV_CIKAR, kumanda_submenu_cb, a);
 }
 
 /* setin butun ailelerinden adli tuslari toplar; ayni ad bir kez */
@@ -676,6 +713,7 @@ static void ad_giris_cb(void* ctx) {
 }
 
 static void gezgin_ac(App* a);
+static void fav_sor(App* a, uint8_t idx);
 
 static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
@@ -690,6 +728,8 @@ static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
         text_input_set_result_callback(
             a->ad_giris, ad_giris_cb, a, a->kayit_ad, sizeof(a->kayit_ad), false);
         view_dispatcher_switch_to_view(a->vd, VAd);
+    } else if(idx == MENU_FAV_CIKAR) {
+        fav_sor(a, a->fav_sec);
     } else if(idx == MENU_GEZGIN) {
         if(a->hamset_idx >= 0 && !a->db.hamset[a->hamset_idx].kod) {
             notification_message(a->notif, &sequence_error); /* protokolu bilinmeyen ham set */
@@ -1346,10 +1386,17 @@ static bool dosya_kumanda_ac(App* a, const char* yol) {
     return true;
 }
 
-static void fav_cb(void* ctx, uint32_t idx) {
+/* kisa basis: kumandayi ac, uzun basis: favorilerden cikarmayi sor */
+static void fav_cb(void* ctx, InputType tur, uint32_t idx) {
     App* a = ctx;
-    if(idx >= a->fav_say || !dosya_kumanda_ac(a, furi_string_get_cstr(a->fav_yol[idx])))
-        notification_message(a->notif, &sequence_error);
+    if(idx >= a->fav_say) return;
+    if(tur == InputTypeLong) {
+        fav_sor(a, (uint8_t)idx);
+    } else if(tur == InputTypeShort) {
+        a->fav_sec = (uint8_t)idx;
+        if(!dosya_kumanda_ac(a, furi_string_get_cstr(a->fav_yol[idx])))
+            notification_message(a->notif, &sequence_error);
+    }
 }
 
 /* favorites.txt icindeki .ir dosyalarini listeler */
@@ -1369,7 +1416,7 @@ static void fav_ac(App* a) {
             const char* ad = strrchr(y, '/');
             FuriString* etiket = furi_string_alloc_set_str(ad ? ad + 1 : y);
             furi_string_left(etiket, furi_string_size(etiket) - 3);
-            submenu_add_item(a->fav_menu, furi_string_get_cstr(etiket), a->fav_say, fav_cb, a);
+            submenu_add_item_ex(a->fav_menu, furi_string_get_cstr(etiket), a->fav_say, fav_cb, a);
             furi_string_free(etiket);
             a->fav_say++;
         }
@@ -1379,6 +1426,36 @@ static void fav_ac(App* a) {
     furi_string_free(satir);
     if(!a->fav_say) submenu_set_header(a->fav_menu, Y(Y_FAV_YOK));
     view_dispatcher_switch_to_view(a->vd, VFav);
+}
+
+static void fav_sor(App* a, uint8_t idx) {
+    if(idx >= a->fav_say) return;
+    a->fav_sec = idx;
+    const char* y = furi_string_get_cstr(a->fav_yol[idx]);
+    const char* ad = strrchr(y, '/');
+    char kisa[24];
+    strlcpy(kisa, ad ? ad + 1 : y, sizeof(kisa));
+    char* nokta = strrchr(kisa, '.');
+    if(nokta) *nokta = 0;
+    snprintf(a->fav_soru, sizeof(a->fav_soru), "%s\n%s", kisa, Y(Y_FAV_NOT));
+    dialog_ex_set_header(a->fav_sor, Y(Y_FAV_SORU), 64, 2, AlignCenter, AlignTop);
+    dialog_ex_set_text(a->fav_sor, a->fav_soru, 64, 30, AlignCenter, AlignCenter);
+    dialog_ex_set_left_button_text(a->fav_sor, Y(Y_FAV_VAZGEC));
+    dialog_ex_set_right_button_text(a->fav_sor, Y(Y_FAV_EVET));
+    view_dispatcher_switch_to_view(a->vd, VFavSor);
+}
+
+static void fav_sor_cb(DialogExResult r, void* ctx) {
+    App* a = ctx;
+    if(r == DialogExResultRight && a->fav_sec < a->fav_say) {
+        bool ok = fav_cikar(a, furi_string_get_cstr(a->fav_yol[a->fav_sec]));
+        notification_message(a->notif, ok ? &sequence_success : &sequence_error);
+        uint8_t sec = a->fav_sec;
+        fav_ac(a);
+        if(a->fav_say) submenu_set_selected_item(a->fav_menu, sec < a->fav_say ? sec : a->fav_say - 1);
+    } else if(r == DialogExResultLeft) {
+        view_dispatcher_switch_to_view(a->vd, VFav);
+    }
 }
 
 /* ---------- telefon baglantisi ---------- */
@@ -1675,7 +1752,7 @@ static void bag_isle(App* a, const UirCerceve* f) {
         uint8_t yeni[UIR_BELIRTEC_BOY];
         bool yeni_var = false;
         uint8_t onay = bag_kimlik(a, f, yeni, &yeni_var);
-        const char* surum = "0.12";
+        const char* surum = "0.13";
         const char* cihaz = furi_hal_version_get_name_ptr();
         if(!cihaz) cihaz = "Zero";
         uint8_t n = 0;
@@ -2044,6 +2121,11 @@ static uint32_t onceki_menu(void* ctx) {
     return VMenu;
 }
 
+static uint32_t onceki_fav(void* ctx) {
+    UNUSED(ctx);
+    return VFav;
+}
+
 static uint32_t onceki_kumanda(void* ctx) {
     UNUSED(ctx);
     return VKumanda;
@@ -2118,6 +2200,11 @@ int32_t uni_ir_app(void* p) {
     a->fav_menu = submenu_alloc();
     view_set_previous_callback(submenu_get_view(a->fav_menu), onceki_menu);
     view_dispatcher_add_view(a->vd, VFav, submenu_get_view(a->fav_menu));
+    a->fav_sor = dialog_ex_alloc();
+    dialog_ex_set_context(a->fav_sor, a);
+    dialog_ex_set_result_callback(a->fav_sor, fav_sor_cb);
+    view_set_previous_callback(dialog_ex_get_view(a->fav_sor), onceki_fav);
+    view_dispatcher_add_view(a->vd, VFavSor, dialog_ex_get_view(a->fav_sor));
 
     a->kumanda = submenu_alloc();
     view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
@@ -2157,6 +2244,7 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_remove_view(a->vd, VMarka);
     view_dispatcher_remove_view(a->vd, VBag);
     view_dispatcher_remove_view(a->vd, VFav);
+    view_dispatcher_remove_view(a->vd, VFavSor);
     view_dispatcher_remove_view(a->vd, VKumanda);
     view_dispatcher_remove_view(a->vd, VAd);
     view_dispatcher_remove_view(a->vd, VTara);
@@ -2166,6 +2254,7 @@ int32_t uni_ir_app(void* p) {
     view_free(a->v_marka);
     view_free(a->v_bag);
     submenu_free(a->fav_menu);
+    dialog_ex_free(a->fav_sor);
     for(uint8_t i = 0; i < a->fav_say; i++) furi_string_free(a->fav_yol[i]);
     tuslari_temizle(a);
     furi_string_free(a->kayit_yol);

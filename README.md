@@ -44,7 +44,8 @@ can use in the stock Infrared app.
   grouped by protocol + address where the protocol could be identified, and scanned last.
 - **Favorites**: "★ Add to favorites" saves the remote as `.ir` and adds it to the Flipper's own
   favorites (`/ext/favorites.txt`, shared with Archive → Favorites). The app's *Favorites* menu lists
-  them and opens any favorite `.ir` (parsed and raw keys) as a remote.
+  them and opens any favorite `.ir` (parsed and raw keys) as a remote. Hold OK on a favorite to remove it
+  from the list; the `.ir` file is kept.
 - **Phone link (BLE)**: an opt-in mode that turns the Flipper into a thin IR bridge for the iPhone
   and Apple Watch apps (see below). Every new device has to be allowed once on the Flipper (*Allow* /
   *Deny*); up to 8 devices are remembered, and holding Down on this screen forgets them all. It advertises as `SmartIR <name>` with its own MAC and bonding keys, so
