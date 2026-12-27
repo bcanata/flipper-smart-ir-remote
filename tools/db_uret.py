@@ -54,6 +54,14 @@ def test_tusu(t, tuslar):
     return t if t in tuslar else TEST_YEDEK[t] if TEST_YEDEK.get(t) in tuslar else None
 
 
+def benzer(a, b):
+    """Iki ham kayit ayni kod mu? uir_db.c uir_sure_benzer ile birebir ayni kural olmali."""
+    n = min(len(a), len(b), 160)
+    if n < 16 or (len(a) != len(b) and n < 24):
+        return False
+    return all((x > 5000 and y > 5000) or abs(x - y) <= max(150, max(x, y) // 4) for x, y in zip(a[:n], b[:n]))
+
+
 def varyantlar(dosyalar):
     """(dosya, protokol, adres) -> varyant no. NEC 0x0000 gibi genel adresleri onlarca farkli cihaz kullanir;
     tuslari celisen dosyalar ayni ailede birlesmesin, ortak tusu olan ve celismeyenler birlessin."""
@@ -354,10 +362,20 @@ def ham_setleri(dosyalar, ad_idx):
         adaylar.append((tr, anahtar[0] != "aile", -len(g["dosya"]), ad, re.sub(r"[^\x20-\x7e]", "", ad), tuslar, kod, adres,
                         frozenset(g["dosya"])))
     adaylar.sort(key=lambda x: x[:4])
+    if TEST is TEST_ISI:  # Power kodunu en cok kumandanin paylastigi setler once
+        pw = [x[5].get(test_tusu("Power", x[5]) or "", ((),))[0] for x in adaylar]
+        say = [sum(benzer(p, q) for q in pw) for p in pw]
+        adaylar = [x for _, x in sorted(zip(say, adaylar), key=lambda y: -y[0])]
     for *_, ad, tuslar, kod, adres, dosyalar_ in adaylar:
         tara = 0
         for i, t in enumerate(test_tusu(t, tuslar) for t in TEST):
             if t:
+                if TEST is TEST_ISI:  # ayni kodu bir kez dene: her tekrar cihazi yeniden acip kapatir
+                    sure = tuple(min(x, 65535) for x in tuslar[t][0])
+                    if not any(benzer(e, sure) for e in goruldu[i]):
+                        goruldu[i].add(sure)
+                        tara |= 1 << i
+                    continue
                 imza = tuple(round(x / 100) for x in tuslar[t][0][:64])
                 if imza not in goruldu[i]:
                     goruldu[i].add(imza)

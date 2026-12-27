@@ -113,3 +113,24 @@ uint16_t uir_db_marka_kodlari(const UirDb* db, const UirMarka* m, uint16_t* out,
     if(m->ilk + n > db->h.n_mkod) return 0;
     return db->oku(db->ctx, db->h.off_mkod + m->ilk * 2u, out, n * 2u) ? n : 0;
 }
+
+bool uir_sure_benzer(const uint16_t* a, uint16_t na, const uint16_t* b, uint16_t nb) {
+    uint16_t n = na < nb ? na : nb;
+    if(n > UIR_BENZER_MAX) n = UIR_BENZER_MAX;
+    if(n < 16 || (na != nb && n < 24)) return false;
+    for(uint16_t i = 0; i < n; i++) {
+        if(a[i] > 5000 && b[i] > 5000) continue; /* cerceve arasi bosluk */
+        uint16_t buyuk = a[i] > b[i] ? a[i] : b[i], kucuk = a[i] > b[i] ? b[i] : a[i];
+        uint16_t pay = buyuk / 4 > 150 ? buyuk / 4 : 150;
+        if(buyuk - kucuk > pay) return false;
+    }
+    return true;
+}
+
+bool uir_db_ham_bas(const UirDb* db, uint16_t ham_idx, uint16_t* out, uint16_t* n) {
+    UirHam h;
+    if(!uir_db_ham(db, ham_idx, &h)) return false;
+    *n = h.n;
+    uint16_t k = h.n < UIR_BENZER_MAX ? h.n : UIR_BENZER_MAX;
+    return db->oku(db->ctx, h.veri_off, out, k * sizeof(uint16_t));
+}

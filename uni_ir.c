@@ -93,7 +93,11 @@ typedef enum {
     VTani,
     VGezgin,
     VAd,
+    VSecenek,
 } ViewId;
+
+/* kumandadan Geri: ana menu ya da ayni kodu kullanan kumandalarin listesi */
+static uint32_t kumanda_geri = VMenu;
 
 typedef enum {
     MenuTara,
@@ -186,6 +190,8 @@ typedef struct {
     Menu* menu;
     Submenu* kumanda;
     View* v_marka;
+    Submenu* secenek; /* ayni deneme kodunu kullanan kumandalar */
+    char secenek_baslik[32];
     TextInput* ad_giris;
     View* v_tara;
     View* v_tani;
@@ -784,6 +790,29 @@ static void tara_ac(App* a) {
     view_dispatcher_switch_to_view(a->vd, VTara);
 }
 
+/* k ile l ayni deneme kodunu mu gonderir? ref: k ham ise suresi (onceden okunmus) */
+static bool kod_ayni(App* a, uint16_t k, const uint16_t* ref, uint16_t ref_n, uint16_t l, uint16_t* gecici) {
+    if((k ^ l) & LISTE_HAM) return false;
+    if(!(k & LISTE_HAM)) {
+        const UirFam *x = &a->db.fam[k], *y = &a->db.fam[l];
+        return (y->test_mask & (1 << a->test)) && x->proto == y->proto && x->address == y->address &&
+               x->test_cmd[a->test] == y->test_cmd[a->test];
+    }
+    uint16_t h = a->db.hamset[l & ~LISTE_HAM].test[a->test], n;
+    return h != 0xFFFF && uir_db_ham_bas(&a->db, h, gecici, &n) && uir_sure_benzer(ref, ref_n, gecici, n);
+}
+
+/* k'nin deneme kodunu kullananlari kaynak listesinden out'a yazar; sayi doner */
+static uint16_t kod_ayni_topla(App* a, uint16_t k, const uint16_t* kaynak, uint16_t say, uint16_t* out) {
+    uint16_t* ref = malloc(sizeof(uint16_t) * UIR_BENZER_MAX * 2);
+    uint16_t ref_n = 0, n = 0;
+    if((k & LISTE_HAM) && !uir_db_ham_bas(&a->db, a->db.hamset[k & ~LISTE_HAM].test[a->test], ref, &ref_n)) say = 0;
+    for(uint16_t i = 0; i < say; i++)
+        if(kaynak[i] == k || kod_ayni(a, k, ref, ref_n, kaynak[i], ref + UIR_BENZER_MAX)) out[n++] = kaynak[i];
+    free(ref);
+    return n;
+}
+
 /* mtx tutulurken; liste hazirsa taramayi baslatir. Isiticida kendiliginden ilerlemez: ilk kod
  * gonderilir, sonrakileri kullanici tek tek ister */
 static void tara_yurut(App* a) {
@@ -807,19 +836,31 @@ static bool tara_baslat(App* a) {
             uint16_t k = kod[j];
             bool uygun = (k & LISTE_HAM) ? a->db.hamset[k & ~LISTE_HAM].test[a->test] != 0xFFFF :
                                            ((a->db.fam[k].test_mask & bit) && fam_gecerli(a, &a->db.fam[k]));
-            if(uygun) a->liste[a->liste_say++] = k;
+            if(!uygun) continue;
+            if(a->kat == KatIsi) { /* ayni kod bir kez gitsin */
+                uint16_t ayni[MARKA_KOD_MAX];
+                if(kod_ayni_topla(a, k, a->liste, a->liste_say, ayni)) continue;
+            }
+            a->liste[a->liste_say++] = k;
         }
         if(!a->liste_say) return false;
         tara_yurut(a);
         return true;
     }
-    for(uint16_t i = 0; i < a->db.h.n_fam; i++) {
-        const UirFam* f = &a->db.fam[i];
-        if((f->test_mask & bit) && fam_gecerli(a, f)) a->liste[a->liste_say++] = i;
+    /* cozulemeyen ham sinyaller en sonda; isiticida basta (en yaygin kodlar onlarda) */
+    for(uint8_t tur = 0; tur < 2; tur++) {
+        bool ham = (tur == 1) != (a->kat == KatIsi);
+        for(uint16_t i = 0; ham && i < a->db.h.n_hamset; i++)
+            if(a->db.hamset[i].tara & bit) a->liste[a->liste_say++] = LISTE_HAM | i;
+        for(uint16_t i = 0; !ham && i < a->db.h.n_fam; i++) {
+            const UirFam* f = &a->db.fam[i];
+            if(!(f->test_mask & bit) || !fam_gecerli(a, f)) continue;
+            bool var = false;
+            for(uint16_t j = 0; a->kat == KatIsi && j < a->liste_say && !var; j++)
+                var = kod_ayni(a, i, NULL, 0, a->liste[j], NULL);
+            if(!var) a->liste[a->liste_say++] = i;
+        }
     }
-    /* cozulemeyen ham sinyaller en sonda */
-    for(uint16_t i = 0; i < a->db.h.n_hamset; i++)
-        if(a->db.hamset[i].tara & bit) a->liste[a->liste_say++] = LISTE_HAM | i;
     if(!a->liste_say) return false;
     tara_yurut(a);
     return true;
@@ -900,6 +941,50 @@ static void tara_ciz(Canvas* c, void* model) {
     }
 }
 
+static void kod_ac(App* a, uint16_t k) {
+    if(k & LISTE_HAM)
+        kumanda_ac_ham(a, (int16_t)(k & ~LISTE_HAM));
+    else
+        kumanda_ac(a, a->db.fam[k].set, (int16_t)k);
+}
+
+static void secenek_cb(void* ctx, uint32_t k) {
+    kumanda_geri = VSecenek;
+    kod_ac(ctx, (uint16_t)k);
+}
+
+/* tepki veren kodu birden cok kumanda kullaniyorsa hangisi oldugunu sorar, yoksa dogrudan acar */
+static void secenek_ac(App* a, uint16_t k) {
+    uint16_t top = a->db.h.n_fam + a->db.h.n_hamset, say = 0;
+    uint16_t* kaynak = malloc(sizeof(uint16_t) * (top + MARKA_KOD_MAX) * 2);
+    uint16_t* out = kaynak + top + MARKA_KOD_MAX;
+    UirMarka r;
+    if(a->marka_idx >= 0) {
+        if(uir_db_marka(&a->db, a->marka_idx, &r)) say = uir_db_marka_kodlari(&a->db, &r, kaynak, MARKA_KOD_MAX);
+    } else {
+        for(uint16_t i = 0; i < a->db.h.n_fam; i++) kaynak[say++] = i;
+        for(uint16_t i = 0; i < a->db.h.n_hamset; i++) kaynak[say++] = LISTE_HAM | i;
+    }
+    uint16_t n = kod_ayni_topla(a, k, kaynak, say, out);
+    if(n < 2) {
+        kumanda_geri = VMenu;
+        kod_ac(a, k);
+    } else {
+        submenu_reset(a->secenek);
+        snprintf(a->secenek_baslik, sizeof(a->secenek_baslik), Y(Y_AYNI_KOD), n);
+        submenu_set_header(a->secenek, a->secenek_baslik);
+        for(uint16_t i = 0; i < n; i++) {
+            UirSet st;
+            const char* ad = (out[i] & LISTE_HAM) ? a->db.hamset[out[i] & ~LISTE_HAM].ad :
+                             uir_db_set(&a->db, a->db.fam[out[i]].set, &st) ? st.ad :
+                                                                              "?";
+            submenu_add_item(a->secenek, strncmp(ad, "~ ", 2) ? ad : ad + 2, out[i], secenek_cb, a);
+        }
+        view_dispatcher_switch_to_view(a->vd, VSecenek);
+    }
+    free(kaynak);
+}
+
 static bool tara_giris(InputEvent* e, void* ctx) {
     App* a = ctx;
     bool kisa = e->type == InputTypeShort;
@@ -913,7 +998,7 @@ static bool tara_giris(InputEvent* e, void* ctx) {
         return true;
     }
     furi_mutex_acquire(a->mtx, FuriWaitForever);
-    int16_t ac_set = -1, ac_fam = -1, ac_ham = -1;
+    int32_t ac = -1;
     if(a->tara_uyari) {
         if(e->key == InputKeyOk && kisa) a->tara_uyari = false;
     } else if(a->tara_secim) {
@@ -933,13 +1018,7 @@ static bool tara_giris(InputEvent* e, void* ctx) {
         }
     } else {
         if(e->key == InputKeyOk && kisa && a->gonderilen >= 0) {
-            uint16_t l = a->liste[a->gonderilen];
-            if(l & LISTE_HAM) {
-                ac_ham = (int16_t)(l & ~LISTE_HAM);
-            } else {
-                ac_fam = (int16_t)l;
-                ac_set = a->db.fam[ac_fam].set;
-            }
+            ac = a->liste[a->gonderilen];
         } else if(e->key == InputKeyDown && kisa && a->kat != KatIsi && a->gonderilen < a->liste_say - 1) {
             a->tara_calis = true;
         } else if(e->key == InputKeyLeft && (a->kat == KatIsi ? kisa : tekrar)) {
@@ -952,12 +1031,12 @@ static bool tara_giris(InputEvent* e, void* ctx) {
     }
     tara_model_guncelle(a);
     furi_mutex_release(a->mtx);
-    if(ac_set >= 0) {
+    if(ac >= 0) {
         notification_message(a->notif, &sequence_success);
-        kumanda_ac(a, ac_set, ac_fam);
-    } else if(ac_ham >= 0) {
-        notification_message(a->notif, &sequence_success);
-        kumanda_ac_ham(a, ac_ham);
+        if(a->kat == KatIsi)
+            secenek_ac(a, (uint16_t)ac);
+        else
+            kod_ac(a, (uint16_t)ac);
     }
     return true;
 }
@@ -1316,6 +1395,7 @@ static void fav_ac(App* a);
 
 static void menu_cb(void* ctx, uint32_t idx) {
     App* a = ctx;
+    kumanda_geri = VMenu;
     switch(idx) {
     case MenuTara:
         a->marka_idx = -1;
@@ -1880,7 +1960,7 @@ static void bag_isle(App* a, const UirCerceve* f) {
         uint8_t yeni[UIR_BELIRTEC_BOY];
         bool yeni_var = false;
         uint8_t onay = bag_kimlik(a, f, yeni, &yeni_var);
-        const char* surum = "0.14";
+        const char* surum = "0.15";
         const char* cihaz = furi_hal_version_get_name_ptr();
         if(!cihaz) cihaz = "Zero";
         uint8_t n = 0;
@@ -2249,6 +2329,16 @@ static uint32_t onceki_menu(void* ctx) {
     return VMenu;
 }
 
+static uint32_t onceki_kumandadan(void* ctx) {
+    UNUSED(ctx);
+    return kumanda_geri;
+}
+
+static uint32_t onceki_tara(void* ctx) {
+    UNUSED(ctx);
+    return VTara;
+}
+
 static uint32_t onceki_fav(void* ctx) {
     UNUSED(ctx);
     return VFav;
@@ -2341,8 +2431,11 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_add_view(a->vd, VFavAd, text_input_get_view(a->fav_ad_giris));
 
     a->kumanda = submenu_alloc();
-    view_set_previous_callback(submenu_get_view(a->kumanda), onceki_menu);
+    view_set_previous_callback(submenu_get_view(a->kumanda), onceki_kumandadan);
     view_dispatcher_add_view(a->vd, VKumanda, submenu_get_view(a->kumanda));
+    a->secenek = submenu_alloc();
+    view_set_previous_callback(submenu_get_view(a->secenek), onceki_tara);
+    view_dispatcher_add_view(a->vd, VSecenek, submenu_get_view(a->secenek));
 
     a->ad_giris = text_input_alloc();
     view_set_previous_callback(text_input_get_view(a->ad_giris), onceki_kumanda);
@@ -2382,6 +2475,7 @@ int32_t uni_ir_app(void* p) {
     view_dispatcher_remove_view(a->vd, VFavIslem);
     view_dispatcher_remove_view(a->vd, VFavAd);
     view_dispatcher_remove_view(a->vd, VKumanda);
+    view_dispatcher_remove_view(a->vd, VSecenek);
     view_dispatcher_remove_view(a->vd, VAd);
     view_dispatcher_remove_view(a->vd, VTara);
     view_dispatcher_remove_view(a->vd, VTani);
@@ -2398,6 +2492,7 @@ int32_t uni_ir_app(void* p) {
     furi_string_free(a->kayit_yol);
     furi_string_free(a->bag_dosya_yol);
     submenu_free(a->kumanda);
+    submenu_free(a->secenek);
     text_input_free(a->ad_giris);
     view_free(a->v_tara);
     view_free(a->v_tani);

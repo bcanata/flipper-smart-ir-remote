@@ -35,6 +35,8 @@ can use in the stock Infrared app.
   Set-top box (cable/satellite/DVB-T/streaming) and Fan/Heater (fans, heaters, electric fireplaces). Switch with *Device* in the main menu.
 - **Fans and heaters are scanned by hand**: a warning comes first, then one code per key press, nothing is sent on its
   own. Test keys are Timer, Swing and Power, all with the device on, so the right Power code turns it off.
+  Many of these remotes share the same Power code. Each code is sent only once, and if several remotes use the one that
+  worked, the app lists them so you can pick yours.
 - **Brand list**: alphabetical, with the number of known codes per brand. Up/Down scrolls,
   Left/Right jumps to the previous/next letter. OK scans only that brand's codes (or opens the
   remote directly if the brand has a single code). Only the visible rows are read from the SD card,

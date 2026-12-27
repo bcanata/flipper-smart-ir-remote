@@ -94,6 +94,7 @@ typedef enum {
     Y_ISI_UYARI,
     Y_ISI_TAMAM,
     Y_TEK_TEK,
+    Y_AYNI_KOD,
     Y_SAYISI,
 } YaziId;
 
@@ -181,6 +182,7 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_ISI_UYARI] = "Stay next to the device,\nkeep things away from it.\nCodes go one at a time.",
     [Y_ISI_TAMAM] = "OK",
     [Y_TEK_TEK] = "^ resend",
+    [Y_AYNI_KOD] = "Same code: %u remotes",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -267,6 +269,7 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_ISI_UYARI] = "Cihazin basinda dur,\nonunu bos tut.\nKodlar tek tek gonderilir.",
     [Y_ISI_TAMAM] = "Tamam",
     [Y_TEK_TEK] = "^ tekrar",
+    [Y_AYNI_KOD] = "Ayni kod: %u kumanda",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */

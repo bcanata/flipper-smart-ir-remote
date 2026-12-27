@@ -1,3 +1,7 @@
+v0.15:
+- Fans and heaters: each code is sent only once, so a scan is about half as long
+- If several remotes use the code that worked, pick yours from a list
+
 v0.14:
 - New device type: fans, heaters and electric fireplaces
 - Fan and heater codes are sent one at a time, after a warning
