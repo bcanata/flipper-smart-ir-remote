@@ -96,7 +96,7 @@ struct RemoteView: View {
             .padding()
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle(remote.title)
+        .navigationTitle(remoteName(remote.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ConnectionPill() }

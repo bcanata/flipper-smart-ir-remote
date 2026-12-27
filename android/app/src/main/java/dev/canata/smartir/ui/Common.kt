@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SettingsRemote
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
@@ -72,6 +73,7 @@ val DeviceCategory.title: Int
         DeviceCategory.AUDIO -> R.string.cat_audio
         DeviceCategory.PROJECTOR -> R.string.cat_projector
         DeviceCategory.SET_TOP_BOX -> R.string.cat_settop
+        DeviceCategory.HEATER -> R.string.cat_heater
     }
 
 val DeviceCategory.icon: ImageVector
@@ -80,6 +82,7 @@ val DeviceCategory.icon: ImageVector
         DeviceCategory.AUDIO -> Icons.Rounded.SpeakerGroup
         DeviceCategory.PROJECTOR -> Icons.Rounded.Videocam
         DeviceCategory.SET_TOP_BOX -> Icons.Rounded.Radio
+        DeviceCategory.HEATER -> Icons.Rounded.Air
     }
 
 @Composable

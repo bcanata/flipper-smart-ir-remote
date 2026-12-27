@@ -23,6 +23,14 @@ import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
@@ -116,7 +124,7 @@ fun RemoteScreen(model: AppModel, remote: IrRemote, suggestedName: String) {
     }
 
     Page(
-        title = { PageTitle(favorite?.name ?: remote.title) }, onBack = model::back,
+        title = { PageTitle(favorite?.name ?: remoteName(remote.title)) }, onBack = model::back,
         actions = {
             IconButton({ if (favorite != null) model.removeFavorite(favorite) else naming = true }) {
                 if (favorite == null) Icon(Icons.Rounded.StarBorder, stringResource(R.string.add_favorite))
@@ -243,6 +251,15 @@ private fun icon(name: String): ImageVector? = when (name) {
     "Rewind" -> Icons.Rounded.FastRewind
     "Forward" -> Icons.Rounded.FastForward
     "Youtube" -> Icons.Rounded.SmartDisplay
+    "Swing" -> Icons.Rounded.SwapHoriz
+    "Swing_v" -> Icons.Rounded.SwapVert
+    "Timer" -> Icons.Rounded.Timer
+    "Speed", "Speed_up", "Speed_dn" -> Icons.Rounded.Air
+    "Temp", "Temp_up", "Temp_dn" -> Icons.Rounded.Thermostat
+    "Heat", "Flame" -> Icons.Rounded.LocalFireDepartment
+    "Cool" -> Icons.Rounded.AcUnit
+    "Night" -> Icons.Rounded.Bedtime
+    "Light" -> Icons.Rounded.Lightbulb
     else -> null
 }
 
@@ -263,8 +280,27 @@ private fun label(name: String): String = when (name) {
     "Sleep" -> stringResource(R.string.k_sleep)
     "Netflix" -> "NETFLIX"
     "Youtube" -> "YouTube"
+    "Swing" -> stringResource(R.string.k_swing)
+    "Swing_v" -> stringResource(R.string.k_swing_v)
+    "Timer" -> stringResource(R.string.k_timer)
+    "Speed" -> stringResource(R.string.k_speed)
+    "Speed_up" -> stringResource(R.string.k_speed_up)
+    "Speed_dn" -> stringResource(R.string.k_speed_dn)
+    "Mode" -> stringResource(R.string.k_mode)
+    "Temp" -> stringResource(R.string.k_temp)
+    "Temp_up" -> stringResource(R.string.k_temp_up)
+    "Temp_dn" -> stringResource(R.string.k_temp_dn)
+    "Heat" -> stringResource(R.string.k_heat)
+    "Cool" -> stringResource(R.string.k_cool)
+    "Low" -> stringResource(R.string.k_low)
+    "Medium" -> stringResource(R.string.k_medium)
+    "High" -> stringResource(R.string.k_high)
+    "Night" -> stringResource(R.string.k_night)
+    "Flame" -> stringResource(R.string.k_flame)
+    "Light" -> stringResource(R.string.k_light)
+    "Display" -> stringResource(R.string.k_display)
     "Up", "Down", "Left", "Right", "Play", "Pause", "Stop", "Rewind", "Forward" -> ""
-    else -> name
+    else -> name.replace('_', ' ')
 }
 
 /** Yalniz simgeyle gosterilen tuslarin ekran okuyucu adi */

@@ -1,4 +1,4 @@
-Kumanda mı kayboldu? Smart IR Remote; TV, ses sistemi, projeksiyon ya da uydu alıcın için doğru kızılötesi kodları bulur ve kumandanın tamamını telefonunda açar.
+Kumanda mı kayboldu? Smart IR Remote; TV, ses sistemi, projeksiyon, uydu alıcın, vantilatörün ya da ısıtıcın için doğru kızılötesi kodları bulur ve kumandanın tamamını telefonunda açar.
 
 NE GEREKİYOR (ikisinden biri)
 • Kızılötesi vericisi olan bir telefon (birçok Xiaomi, Redmi ve POCO modelinde vardır). Başka bir şey gerekmez.
@@ -8,6 +8,7 @@ NE GEREKİYOR (ikisinden biri)
 KUMANDANI HIZLA BUL
 • Markayı seç: yalnız o markanın gerçekten kullandığı kod aileleri denenir; yüzlerce yerine genelde birkaç tane.
 • Tüm kodları dene: marka bilinmiyor mu? Kodlar Power, Mute ya da Ses+ deneme tuşuyla sırayla gönderilir. Durdur, geri git, tekrar gönder.
+• Vantilatör, ısıtıcı ve elektrikli şömine: her dokunuşta tek kod gider, kendiliğinden ilerlemez. Aynı kodu birçok kumanda kullanıyorsa seninkini listeden seçersin.
 • Çalışan kumandadan oku (Flipper Zero gerekir): herhangi bir kumandayı Flipper'a doğrultup bir tuşa bas; eşleşen kumanda açılır.
 
 TELEFONUNDA GERÇEK BİR KUMANDA

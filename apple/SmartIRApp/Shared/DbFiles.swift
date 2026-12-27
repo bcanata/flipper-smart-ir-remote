@@ -5,7 +5,7 @@ import SmartIRKit
 @MainActor
 enum DbFiles {
     /// Flipper uygulamasindaki kategori sirasi (kat_dosya)
-    static let flipperOrder: [DeviceCategory] = [.tv, .audio, .projector, .setTopBox]
+    static let flipperOrder: [DeviceCategory] = [.tv, .audio, .projector, .setTopBox, .heater]
     /// Bu surumun okuyabildigi .uir bicimi
     static let supportedFormat: UInt16 = 4
 

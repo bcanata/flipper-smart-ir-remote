@@ -159,12 +159,13 @@ fun IrPattern.forPhone(maxUs: Long = 1_900_000, chunkUs: Long = 150_000): List<P
     val t = IntArray(timings.size + timings.size % 2) { timings.getOrElse(it) { END_GAP_US }.coerceAtLeast(1) }
     // Isaret + bosluk ciftlerinden cerceveler
     val frames = mutableListOf<IntRange>()
-    var from = 0
-    for (i in 1 until t.size step 2) if (t[i] >= FRAME_GAP_US || i == t.lastIndex) {
-        frames += from..i
-        from = i + 1
-    }
     fun us(r: IntRange) = r.sumOf { t[it].toLong() }
+    fun split(r: IntRange, gapUs: Int): List<IntRange> {
+        var from = r.first
+        return (r.first + 1..r.last step 2).filter { t[it] >= gapUs || it == r.last }.map { i -> (from..i).also { from = i + 1 } }
+    }
+    // Vantilator kumandalarinda cerceve araligi 7 ms civarinda: yalniz sigmayan parca daha kisa bosluktan bolunur
+    for (f in split(t.indices, FRAME_GAP_US)) frames += if (us(f) > chunkUs) split(f, SHORT_FRAME_GAP_US) else listOf(f)
     val out = mutableListOf<PhoneChunk>()
     var total = 0L
     var cur: IntRange? = null
@@ -190,4 +191,5 @@ fun IrPattern.forPhone(maxUs: Long = 1_900_000, chunkUs: Long = 150_000): List<P
 
 private const val END_GAP_US = 10_000
 private const val FRAME_GAP_US = 8_000
+private const val SHORT_FRAME_GAP_US = 6_000 // NEC basligindaki 4,5 ms boslugun uzerinde
 private const val TAIL_US = 1_000

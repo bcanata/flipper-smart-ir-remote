@@ -78,11 +78,13 @@ class IrDatabase(bytes: ByteArray) {
     // ---- Tarama listeleri
 
     /** Bu deneme tusu olan butun aileler (yaygin olanlar once), sonra ham setler. */
-    fun scanList(key: TestKey): List<CodeRef> {
+    fun scanList(key: TestKey, once: Boolean = false): List<CodeRef> {
         val bit = 1 shl key.ordinal
-        return families.indices.filter { families[it].testMask and bit != 0 && supported(families[it]) }
-            .map { CodeRef.Family(it) } +
-            rawSets.indices.filter { rawSets[it].scan and bit != 0 }.map { CodeRef.RawSet(it) }
+        val parsed = families.indices.filter { families[it].testMask and bit != 0 && supported(families[it]) }
+            .map { CodeRef.Family(it) }
+        val raw = rawSets.indices.filter { rawSets[it].scan and bit != 0 }.map { CodeRef.RawSet(it) }
+        // isiticida (once) en yaygin kodlar ham setlerde: onlar basta
+        return if (once) raw + unique(parsed, key) else parsed + raw
     }
 
     fun codes(brand: Brand): List<CodeRef> {
@@ -93,7 +95,34 @@ class IrDatabase(bytes: ByteArray) {
         return List(n) { CodeRef.of(u16(offBrandCode + (first + it) * 2)) }
     }
 
-    fun scanList(brand: Brand, key: TestKey): List<CodeRef> = codes(brand).filter { testSignal(it, key) != null }
+    fun scanList(brand: Brand, key: TestKey, once: Boolean = false): List<CodeRef> =
+        codes(brand).filter { testSignal(it, key) != null }.let { if (once) unique(it, key) else it }
+
+    // ---- Ayni kodu kullanan kumandalar
+
+    /** Tepki veren kodu kullanan butun kumandalar (kendisi dahil). */
+    fun sharing(code: CodeRef, key: TestKey, brand: Brand? = null): List<CodeRef> {
+        val all = brand?.let { codes(it) } ?: (families.indices.map { CodeRef.Family(it) } + rawSets.indices.map { CodeRef.RawSet(it) })
+        val s = testSignal(code, key)
+        return all.filter { it == code || same(s, testSignal(it, key)) }
+    }
+
+    private fun unique(list: List<CodeRef>, key: TestKey): List<CodeRef> {
+        val seen = ArrayList<IrSignal?>()
+        return list.filter { c -> testSignal(c, key).let { s -> seen.none { same(it, s) }.also { new -> if (new) seen += s } } }
+    }
+
+    /** Ham kayitlarda uir_db.c uir_sure_benzer ile birebir ayni kural. */
+    private fun same(a: IrSignal?, b: IrSignal?): Boolean {
+        if (a !is IrSignal.Raw || b !is IrSignal.Raw) return a != null && a == b
+        val x = a.timings
+        val y = b.timings
+        val n = minOf(x.size, y.size, 160)
+        if (n < 16 || (x.size != y.size && n < 24)) return false
+        return (0 until n).all { i ->
+            (x[i] > 5000 && y[i] > 5000) || kotlin.math.abs(x[i] - y[i]) <= maxOf(150, maxOf(x[i], y[i]) / 4)
+        }
+    }
 
     // ---- Sinyaller
 
@@ -153,10 +182,11 @@ class IrDatabase(bytes: ByteArray) {
         return IrRemote(title(code), buttons.values.toList())
     }
 
-    /** Tani: cozulen (protokol, adres) ile aileyi bul. */
-    fun family(protocol: String, address: Long): CodeRef? =
-        families.indexOfFirst { it.address == address && protocols.getOrNull(it.proto) == protocol }
-            .takeIf { it >= 0 }?.let { CodeRef.Family(it) }
+    /** Tani: cozulen (protokol, adres) ile aileyi bul; adresi paylasanlarda komutu taniyan secilir. */
+    fun family(protocol: String, address: Long, command: Long): CodeRef? {
+        val all = families.indices.filter { families[it].address == address && protocols.getOrNull(families[it].proto) == protocol }
+        return (all.firstOrNull { i -> commands(families[i]).any { it.first == command } } ?: all.firstOrNull())?.let { CodeRef.Family(it) }
+    }
 
     /** Testler icin: ailenin protokolu, adresi ve butun komutlari (adsizlar dahil). */
     internal fun familyCommands(i: Int): Triple<String, Long, List<Long>> =

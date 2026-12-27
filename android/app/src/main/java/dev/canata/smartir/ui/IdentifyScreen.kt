@@ -105,7 +105,7 @@ private fun Result(model: AppModel, e: IrEvent) = Card {
             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val code = model.database.family(s.protocol, s.address)
+        val code = model.database.family(s.protocol, s.address, s.command)
         if (code != null) {
             val name = model.database.title(code)
             Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

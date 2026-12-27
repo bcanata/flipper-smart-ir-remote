@@ -347,34 +347,41 @@ struct WatchScan: View {
     @State private var index = -1
     @State private var loop: Task<Void, Never>?
     @State private var hit: CodeRef?
+    @State private var warn = false
+    @State private var warned = false
+    @Environment(\.dismiss) private var dismiss
+    private var oneByOne: Bool { model.category.oneByOne }
     private var current: CodeRef? { list.indices.contains(index) ? list[index] : nil }
 
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 5) {
-                ForEach([TestKey.volumeUp, .mute, .power]) { k in
+                ForEach(TestKey.order(model.category)) { k in
                     Button { key = k } label: {
-                        Image(systemName: k.symbol).font(.footnote.weight(.semibold))
+                        Image(systemName: k.symbol(model.category)).font(.footnote.weight(.semibold))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(k == key ? Color.flipper : Color(white: 0.2), in: Capsule())
                     }
-                    .accessibilityLabel(k.title)
+                    .accessibilityLabel(k.title(model.category))
                 }
             }
             .frame(height: 24)
             .disabled(loop != nil)
             VStack(spacing: 0) {
                 Text("\(max(index + 1, 0)) / \(list.count)").font(.system(.title3, design: .rounded).weight(.bold)).monospacedDigit()
-                Text(current.flatMap { model.database?.title(of: $0) } ?? "\(key.title) · \(key.hint)")
+                Text(current.flatMap { model.database?.title(of: $0) } ?? "\(key.title(model.category)) · \(key.hint(model.category))")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 5) {
                 control("backward.end.fill", T("Previous", "Önceki")) { step(-1) }
+                if !oneByOne {
                 control(loop == nil ? "play.fill" : "pause.fill", loop == nil ? T("Play", "Oynat") : T("Pause", "Duraklat"), tint: .flipper) {
                     loop == nil ? start() : pause()
                 }
-                control("forward.end.fill", T("Next", "Sonraki")) { step(1) }
+                }
+                control("forward.end.fill", T("Next", "Sonraki"), tint: oneByOne ? .flipper : nil) { step(1) }
+                    .disabled(oneByOne && index >= list.count - 1)
             }
             .frame(height: 34)
             Button { pause(); hit = current } label: {
@@ -392,13 +399,29 @@ struct WatchScan: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $hit) { c in
-            if let db = model.database { WatchRemote(remote: db.remote(for: c), name: brand?.name ?? db.title(of: c)) }
+            if let db = model.database {
+                let same = db.remotes(sharing: c, testKey: key, brand: brand)
+                if same.count > 1 {
+                    List(same, id: \.self) { s in
+                        let name = remoteName(db.title(of: s))
+                        NavigationLink(name) { WatchRemote(remote: db.remote(for: s), name: name) }
+                    }
+                    .navigationTitle(T("Same code", "Aynı kod"))
+                } else {
+                    WatchRemote(remote: db.remote(for: c), name: brand?.name ?? remoteName(db.title(of: c)))
+                }
+            }
         }
         .modifier(StateBanner())
         .onAppear {
-            if list.isEmpty { rebuild() }
-            if autoplay { start() }
+            if list.isEmpty { key = TestKey.order(model.category)[0]; rebuild() }
+            if autoplay && !oneByOne { start() }
+            if oneByOne && !warned { warn = true }
         }
+        .alert(HeaterWarning.title, isPresented: $warn) {
+            Button(T("Continue", "Devam")) { warned = true }
+            Button(T("Cancel", "Vazgeç"), role: .cancel) { dismiss() }
+        } message: { Text(HeaterWarning.text) }
         .onChange(of: key) { _, _ in rebuild() }
         .onDisappear(perform: pause)
     }
@@ -486,7 +509,7 @@ struct WatchIdentify: View {
     private func result(_ e: IrEvent) -> some View {
         if !e.decoded {
             Text(T("Unknown signal. Try another button.", "Tanınmayan sinyal. Başka bir tuş dene.")).font(.footnote)
-        } else if let db = model.database, let c = db.family(protocolName: e.protocolName, address: e.address) {
+        } else if let db = model.database, let c = db.family(protocolName: e.protocolName, address: e.address, command: e.command) {
             Text(db.title(of: c)).font(.headline).foregroundStyle(.green).multilineTextAlignment(.center)
             Button(T("Open remote", "Kumandayı aç")) { hit = c }.tint(.flipper)
         } else {
@@ -571,7 +594,32 @@ struct WatchRemote: View {
         .modifier(StateBanner())
     }
 
-    private var mainPage: some View {
+    /// Ses/kanal tusu olmayan kumanda (vantilator, isitici): Power ve ilk bes tus
+    private var plain: [IrButton]? {
+        guard !["Vol_up", "Vol_dn", "Ch_next", "Ch_prev"].contains(where: { key($0) != nil }) else { return nil }
+        let p = key("Power") ?? key("Power_off")
+        return Array(((p.map { [$0] } ?? []) + remote.buttons.filter { $0.name != p?.name }).prefix(6))
+    }
+
+    @ViewBuilder private var mainPage: some View {
+        if let bs = plain {
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<3) { r in
+                    GridRow {
+                        ForEach(0..<2) { c in
+                            let b = bs.indices.contains(r * 2 + c) ? bs[r * 2 + c] : nil
+                            WKey(b: b, tint: b?.name.hasPrefix("Power") == true ? .red : nil, full: true)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 16)
+            .ignoresSafeArea(edges: .bottom)
+        } else { volumePage }
+    }
+
+    private var volumePage: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 WKey(b: key("Power") ?? key("Power_off"), tint: .red)
@@ -681,7 +729,9 @@ struct ShotRoot: View {
         switch UserDefaults.standard.string(forKey: "ekran") {
         case "scan":
             NavigationStack {
-                if let b = model.database?.brands.first(where: { $0.name == "Samsung" }) { WatchScan(title: b.name, brand: b, autoplay: true) }
+                if model.category.oneByOne {
+                    WatchScan(title: model.category.title, brand: nil)
+                } else if let b = model.database?.brands.first(where: { $0.name == "Samsung" }) { WatchScan(title: b.name, brand: b, autoplay: true) }
             }
         case "remote":
             NavigationStack {

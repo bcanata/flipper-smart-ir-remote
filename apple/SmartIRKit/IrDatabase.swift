@@ -4,12 +4,14 @@ import CUIR
 import Foundation
 
 public enum DeviceCategory: String, CaseIterable, Identifiable, Sendable {
-    case tv, audio = "ses", projector = "projeksiyon", setTopBox = "uydu"
+    case tv, audio = "ses", projector = "projeksiyon", setTopBox = "uydu", heater = "isitici"
     public var id: String { rawValue }
     public var fileName: String { rawValue + ".uir" }
+    /// Isitici/vantilator: tarama kendiliginden ilerlemez, ayni kod bir kez denenir (Flipper uygulamasiyla ayni)
+    public var oneByOne: Bool { self == .heater }
 }
 
-/// Deneme tusu: UirFam.test_cmd / UirHamSet.test indeksleri
+/// Deneme tusu: UirFam.test_cmd / UirHamSet.test indeksleri. Isiticida mute = Swing, volumeUp = Timer.
 public enum TestKey: Int, CaseIterable, Identifiable, Sendable {
     case power = 0, mute = 1, volumeUp = 2
     public var id: Int { rawValue }
@@ -107,8 +109,44 @@ public final class IrDatabase: @unchecked Sendable {
         for i in 0..<familyCount where db.fam[i].test_mask & bit != 0 && protocolSupported(Int(db.fam[i].proto)) {
             out.append(.family(i))
         }
-        for i in 0..<rawSetCount where db.hamset[i].tara & UInt16(bit) != 0 { out.append(.rawSet(i)) }
+        let raw = (0..<rawSetCount).filter { db.hamset[$0].tara & UInt16(bit) != 0 }.map { CodeRef.rawSet($0) }
+        // isiticida en yaygin kodlar ham setlerde: onlar once
+        return category.oneByOne ? raw + unique(out, testKey) : out + raw
+    }
+
+    // MARK: - Ayni kodu kullanan kumandalar (yalniz isitici)
+
+    private func head(_ i: Int, _ key: TestKey) -> (t: [UInt16], n: UInt16)? {
+        let idx = withUnsafeBytes(of: db.hamset[i].test) { $0.load(fromByteOffset: key.rawValue * 2, as: UInt16.self) }
+        var t = [UInt16](repeating: 0, count: Int(UIR_BENZER_MAX)), n: UInt16 = 0
+        return idx != 0xFFFF && uir_db_ham_bas(&db, idx, &t, &n) ? (t, n) : nil
+    }
+
+    private func sameCode(_ a: CodeRef, _ b: CodeRef, _ key: TestKey) -> Bool {
+        if a == b { return true }
+        switch (a, b) {
+        case (.family, .family):
+            guard let s = testSignal(a, key) else { return false }
+            return s == testSignal(b, key)
+        case let (.rawSet(i), .rawSet(j)):
+            guard let x = head(i, key), let y = head(j, key) else { return false }
+            return uir_sure_benzer(x.t, x.n, y.t, y.n)
+        default: return false
+        }
+    }
+
+    private func unique(_ list: [CodeRef], _ key: TestKey) -> [CodeRef] {
+        var out: [CodeRef] = []
+        for c in list where !out.contains(where: { sameCode($0, c, key) }) { out.append(c) }
         return out
+    }
+
+    /// Tepki veren kodu kullanan butun kumandalar (kendisi dahil); isitici disinda yalniz kendisi
+    public func remotes(sharing code: CodeRef, testKey: TestKey, brand: Brand? = nil) -> [CodeRef] {
+        guard category.oneByOne else { return [code] }
+        let all = brand.map { codes(of: $0) }
+            ?? (0..<familyCount).map { CodeRef.family($0) } + (0..<rawSetCount).map { CodeRef.rawSet($0) }
+        return all.filter { sameCode(code, $0, testKey) }
     }
 
     public func codes(of brand: Brand) -> [CodeRef] {
@@ -120,7 +158,8 @@ public final class IrDatabase: @unchecked Sendable {
     }
 
     public func scanList(brand: Brand, testKey: TestKey) -> [CodeRef] {
-        codes(of: brand).filter { testSignal($0, testKey) != nil }
+        let list = codes(of: brand).filter { testSignal($0, testKey) != nil }
+        return category.oneByOne ? unique(list, testKey) : list
     }
 
     // MARK: - Sinyaller
@@ -196,9 +235,9 @@ public final class IrDatabase: @unchecked Sendable {
         }
     }
 
-    /// Tanı: cozulen (protokol, adres) ile aileyi bul
-    public func family(protocolName: String, address: UInt32) -> CodeRef? {
-        let i = uir_db_aile_bul(&db, protocolName, address)
+    /// Tanı: cozulen (protokol, adres) ile aileyi bul; adresi paylasanlarda komutu taniyan secilir
+    public func family(protocolName: String, address: UInt32, command: UInt32) -> CodeRef? {
+        let i = uir_db_aile_komutla_bul(&db, protocolName, address, command)
         return i >= 0 ? .family(Int(i)) : nil
     }
 

@@ -2,16 +2,19 @@ package dev.canata.smartir.core
 
 /** Dosya adlari Flipper ve iPhone uygulamasiyla aynidir. */
 enum class DeviceCategory(val id: String) {
-    TV("tv"), AUDIO("ses"), PROJECTOR("projeksiyon"), SET_TOP_BOX("uydu");
+    TV("tv"), AUDIO("ses"), PROJECTOR("projeksiyon"), SET_TOP_BOX("uydu"), HEATER("isitici");
 
     val fileName get() = "$id.uir"
+
+    /** Isitici/vantilator: tarama kendiliginden ilerlemez, ayni kod bir kez denenir (Flipper uygulamasiyla ayni). */
+    val oneByOne get() = this == HEATER
 
     companion object {
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: TV
     }
 }
 
-/** Deneme tusu; sira UirFam.test_cmd / UirHamSet.test indeksidir. */
+/** Deneme tusu; sira UirFam.test_cmd / UirHamSet.test indeksidir. Isiticida MUTE = Swing, VOLUME_UP = Timer. */
 enum class TestKey { POWER, MUTE, VOLUME_UP }
 
 sealed interface IrSignal {

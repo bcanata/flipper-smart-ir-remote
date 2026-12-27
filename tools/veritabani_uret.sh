@@ -19,6 +19,6 @@ python3 db_uret.py --kategori=uydu        irdb
 python3 db_uret.py --kategori=isitici     irdb  # isitici, somine, vantilator
 # iPhone uygulamasi (App Store) yalniz CC0 veriyle paketlenir; genisletilmis
 # veritabani kullanicinin kendi Flipper'indan Bluetooth ile indirilir.
-for k in tv ses projeksiyon uydu; do
+for k in tv ses projeksiyon uydu isitici; do
   python3 db_uret.py --kategori=$k --cikti=../apple/SmartIRApp/Databases irdb
 done

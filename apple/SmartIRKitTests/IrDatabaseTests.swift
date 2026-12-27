@@ -49,8 +49,30 @@ final class IrDatabaseTests: XCTestCase {
 
     func testIdentifyLookup() throws {
         let d = try db(.tv)
-        XCTAssertNotNil(d.family(protocolName: "NEC", address: 4))
-        XCTAssertNil(d.family(protocolName: "NEC", address: 0x1234_5678))
+        XCTAssertNotNil(d.family(protocolName: "NEC", address: 4, command: 8))
+        XCTAssertNil(d.family(protocolName: "NEC", address: 0x1234_5678, command: 0))
+    }
+
+    /// Ayni kod bir kez denenir ve atlanan her kumandaya listeden ulasilir (Flipper: 94 Power adimi)
+    func testHeaterCodesAreSentOnce() throws {
+        let d = try db(.heater)
+        XCTAssertEqual(d.scanList(testKey: .power).count, 94)
+        for key in TestKey.allCases {
+            let list = d.scanList(testKey: key)
+            var reached = Set<CodeRef>()
+            for c in list {
+                let same = d.remotes(sharing: c, testKey: key)
+                XCTAssertTrue(same.contains(c))
+                XCTAssertEqual(same.filter { list.contains($0) }.count, 1, d.title(of: c))
+                reached.formUnion(same)
+            }
+            let all = (0..<d.familyCount).map { CodeRef.family($0) } + (0..<d.rawSetCount).map { CodeRef.rawSet($0) }
+            for c in all where d.testSignal(c, key) != nil { XCTAssertTrue(reached.contains(c), d.title(of: c)) }
+        }
+        let lasko = d.brands.first { $0.name == "Lasko" }!
+        XCTAssertEqual(d.scanList(brand: lasko, testKey: .mute).count, 4)
+        let tv = try db(.tv), c = tv.scanList(testKey: .power)[0]
+        XCTAssertEqual(tv.remotes(sharing: c, testKey: .power), [c])
     }
 
     func testSafeName() {

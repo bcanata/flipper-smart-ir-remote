@@ -41,6 +41,7 @@ fun App(model: AppModel) = SmartIrTheme {
                     Screen.Brands -> BrandsScreen(model)
                     is Screen.Scan -> ScanScreen(model, s.brand)
                     Screen.Identify -> IdentifyScreen(model)
+                    is Screen.SameCode -> SameCodeScreen(model, s.codes)
                     is Screen.Remote -> RemoteScreen(model, s.remote, s.suggestedName)
                     Screen.Settings -> SettingsScreen(model)
                 }

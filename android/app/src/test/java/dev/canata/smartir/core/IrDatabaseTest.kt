@@ -61,8 +61,22 @@ class IrDatabaseTest {
 
     @Test
     fun `identify lookup`() {
-        assertNotNull(TestDb.tv.family("NEC", 4))
-        assertNull(TestDb.tv.family("NEC", 0x12345678))
+        assertNotNull(TestDb.tv.family("NEC", 4, 8))
+        assertNull(TestDb.tv.family("NEC", 0x12345678, 0))
+    }
+
+    @Test
+    fun `heater codes are sent once and every remote stays reachable`() {
+        val d = TestDb.all.getValue(DeviceCategory.HEATER)
+        assertEquals(94, d.scanList(TestKey.POWER, once = true).size)
+        assertEquals(4, d.scanList(d.brands.first { it.name == "Lasko" }, TestKey.MUTE, once = true).size)
+        val all = List(d.familyCount) { CodeRef.Family(it) } + List(d.rawSetCount) { CodeRef.RawSet(it) }
+        for (k in TestKey.entries) {
+            val list = d.scanList(k, once = true)
+            val groups = list.map { d.sharing(it, k) }
+            for (g in groups) assertEquals(1, g.count { it in list })
+            assertTrue(groups.flatten().toSet().containsAll(all.filter { d.testSignal(it, k) != null }))
+        }
     }
 
     @Test

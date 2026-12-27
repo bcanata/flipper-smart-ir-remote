@@ -53,6 +53,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Brands : Screen
     data class Scan(val brand: Brand?) : Screen
+    data class SameCode(val codes: List<CodeRef>) : Screen
     data object Identify : Screen
     data class Remote(val remote: IrRemote, val suggestedName: String) : Screen
     data object Settings : Screen
@@ -293,7 +294,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Taranacak kodlar ve bu telefonun gonderemedigi icin atlananlarin sayisi */
     fun scanList(brand: Brand?, key: TestKey): Pair<List<CodeRef>, Int> {
-        val all = if (brand == null) database.scanList(key) else database.scanList(brand, key)
+        val all = if (brand == null) database.scanList(key, category.oneByOne) else database.scanList(brand, key, category.oneByOne)
         if (!usesPhone) return all to 0
         val ok = all.filter { c -> database.testSignal(c, key)?.let { phoneIr.supports(it) } == true }
         return ok to all.size - ok.size

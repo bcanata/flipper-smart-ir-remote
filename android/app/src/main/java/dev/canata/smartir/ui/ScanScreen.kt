@@ -27,7 +27,9 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +72,7 @@ import dev.canata.smartir.AppModel
 import dev.canata.smartir.R
 import dev.canata.smartir.Screen
 import dev.canata.smartir.core.Brand
+import dev.canata.smartir.core.CodeRef
 import dev.canata.smartir.core.TestKey
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -78,10 +82,14 @@ import kotlinx.coroutines.launch
 fun ScanScreen(model: AppModel, brand: Brand?) {
     val title = brand?.name ?: stringResource(R.string.try_all)
     val db = model.database
-    var key by rememberSaveable { mutableStateOf(TestKey.VOLUME_UP) }
+    val oneByOne = model.category.oneByOne
+    // Ilki varsayilan (isiticida Power: her kumandada var)
+    val order = if (oneByOne) listOf(TestKey.POWER, TestKey.MUTE, TestKey.VOLUME_UP) else listOf(TestKey.VOLUME_UP, TestKey.MUTE, TestKey.POWER)
+    var key by rememberSaveable { mutableStateOf(order[0]) }
     var index by rememberSaveable { mutableIntStateOf(-1) }
     var interval by rememberSaveable { mutableFloatStateOf(0.8f) }
     var running by remember { mutableStateOf(false) }
+    var warn by rememberSaveable { mutableStateOf(oneByOne) }
     val scope = rememberCoroutineScope()
     val (codes, skipped) = remember(db, brand, key, model.usesPhone) { model.scanList(brand, key) }
     val current = codes.getOrNull(index)
@@ -114,12 +122,25 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
         onDispose { view.keepScreenOn = false }
     }
 
+    if (warn) AlertDialog(
+        onDismissRequest = model::back,
+        title = { Text(stringResource(R.string.heater_title)) }, text = { Text(stringResource(R.string.heater_text)) },
+        confirmButton = { TextButton({ warn = false }) { Text(stringResource(R.string.heater_ok)) } },
+        dismissButton = { TextButton(model::back) { Text(stringResource(R.string.cancel)) } },
+    )
+
     Page(
         title = { PageTitle(title) }, onBack = model::back, actions = { SenderPill(model) },
         bottom = {
             BottomButton {
                 Button(
-                    onClick = { running = false; current?.let { model.go(Screen.Remote(db.remote(it), brand?.name ?: db.title(it))) } },
+                    onClick = { running = false
+                        current?.let {
+                            val same = if (oneByOne) db.sharing(it, key, brand) else listOf(it)
+                            if (same.size > 1) model.go(Screen.SameCode(same))
+                            else model.go(Screen.Remote(db.remote(it), brand?.name ?: remoteName(db.title(it))))
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = current != null,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F8A43), contentColor = Color.White),
                 ) {
@@ -136,8 +157,8 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
         ) {
             ConnectBanner(model)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(TestKey.VOLUME_UP, TestKey.MUTE, TestKey.POWER).forEach { k ->
-                    TestKeyTile(k, k == key, !running, Modifier.weight(1f)) { if (k != key) { key = k; index = -1 } }
+                order.forEach { k ->
+                    TestKeyTile(k, oneByOne, k == key, !running, Modifier.weight(1f)) { if (k != key) { key = k; index = -1 } }
                 }
             }
             Card {
@@ -157,7 +178,7 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
                     Text(
                         when {
                             codes.isEmpty() -> stringResource(R.string.no_codes)
-                            current == null -> stringResource(R.string.press_play)
+                            current == null -> stringResource(if (oneByOne) R.string.press_next else R.string.press_play)
                             else -> db.title(current)
                         },
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
@@ -172,7 +193,11 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
                 val on = codes.isNotEmpty()
                 Control(Icons.Rounded.SkipPrevious, stringResource(R.string.previous), on, Modifier.weight(1f)) { step(-1) }
                 Control(Icons.Rounded.Replay, stringResource(R.string.resend), on, Modifier.weight(1f)) { step(0) }
-                Key(
+                if (oneByOne) Key(
+                    { if (model.canSend) step(1) else model.toast = dev.canata.smartir.Text(R.string.connect_first) },
+                    Modifier.size(72.dp), CircleShape, MaterialTheme.colorScheme.primary, on && index < codes.lastIndex,
+                ) { Icon(Icons.Rounded.SkipNext, stringResource(R.string.next), Modifier.size(38.dp)) }
+                else Key(
                     { if (model.canSend) running = !running else model.toast = dev.canata.smartir.Text(R.string.connect_first) },
                     Modifier.size(72.dp), CircleShape, MaterialTheme.colorScheme.primary, on,
                 ) {
@@ -181,8 +206,8 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
                         stringResource(if (running) R.string.pause else R.string.start), Modifier.size(38.dp),
                     )
                 }
-                Control(Icons.Rounded.SkipNext, stringResource(R.string.next), on, Modifier.weight(1f)) { step(1) }
-                Box(Modifier.weight(1f)) {
+                if (!oneByOne) Control(Icons.Rounded.SkipNext, stringResource(R.string.next), on, Modifier.weight(1f)) { step(1) }
+                if (!oneByOne) Box(Modifier.weight(1f)) {
                     var menu by remember { mutableStateOf(false) }
                     Control(Icons.Rounded.Timer, seconds(interval), true, Modifier.fillMaxWidth(), stringResource(R.string.interval)) { menu = true }
                     DropdownMenu(menu, { menu = false }) {
@@ -205,10 +230,36 @@ fun ScanScreen(model: AppModel, brand: Brand?) {
     }
 }
 
+/** Ham set adi "~ Lasko_CT22445" -> "Lasko CT22445" */
+fun remoteName(title: String) = title.removePrefix("~ ").replace('_', ' ')
+
+/** Tepki veren kodu birden cok kumanda kullaniyor: kullanici kendininkini secer. */
+@Composable
+fun SameCodeScreen(model: AppModel, codes: List<CodeRef>) {
+    val db = model.database
+    Page(
+        title = { PageTitle(stringResource(R.string.same_code, codes.size)) }, onBack = model::back, actions = { SenderPill(model) },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.same_code_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            codes.forEach { c ->
+                val name = remoteName(db.title(c))
+                Surface(
+                    { model.go(Screen.Remote(db.remote(c), name)) }, Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                ) { Text(name, Modifier.padding(16.dp), fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
 private fun seconds(v: Float) = String.format(Locale.getDefault(), "%.1f s", v)
 
 @Composable
-private fun TestKeyTile(k: TestKey, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun TestKeyTile(k: TestKey, heater: Boolean, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Surface(
         onClick, modifier.semantics { this.selected = selected; role = Role.RadioButton }, enabled,
@@ -219,21 +270,21 @@ private fun TestKeyTile(k: TestKey, selected: Boolean, enabled: Boolean, modifie
             Icon(
                 when (k) {
                     TestKey.POWER -> Icons.Rounded.PowerSettingsNew
-                    TestKey.MUTE -> Icons.AutoMirrored.Rounded.VolumeOff
-                    TestKey.VOLUME_UP -> Icons.AutoMirrored.Rounded.VolumeUp
+                    TestKey.MUTE -> if (heater) Icons.Rounded.SwapHoriz else Icons.AutoMirrored.Rounded.VolumeOff
+                    TestKey.VOLUME_UP -> if (heater) Icons.Rounded.Timer else Icons.AutoMirrored.Rounded.VolumeUp
                 }, null,
             )
             Text(
                 stringResource(
                     when (k) {
                         TestKey.POWER -> R.string.key_power
-                        TestKey.MUTE -> R.string.key_mute
-                        TestKey.VOLUME_UP -> R.string.key_vol_up
+                        TestKey.MUTE -> if (heater) R.string.k_swing else R.string.key_mute
+                        TestKey.VOLUME_UP -> if (heater) R.string.k_timer else R.string.key_vol_up
                     },
                 ), fontWeight = FontWeight.SemiBold,
             )
             Text(
-                stringResource(if (k == TestKey.POWER) R.string.device_off else R.string.device_on),
+                stringResource(if (k == TestKey.POWER && !heater) R.string.device_off else R.string.device_on),
                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
             )
         }

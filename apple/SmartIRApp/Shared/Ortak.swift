@@ -78,6 +78,7 @@ extension DeviceCategory {
         case .audio: return T("Audio", "Ses sistemi")
         case .projector: return T("Projector", "Projeksiyon")
         case .setTopBox: return T("Set-top box", "Uydu / Kablo")
+        case .heater: return T("Fan / Heater", "Fan / Isıtıcı")
         }
     }
     var symbol: String {
@@ -86,6 +87,7 @@ extension DeviceCategory {
         case .audio: return "hifispeaker.2.fill"
         case .projector: return "videoprojector.fill"
         case .setTopBox: return "antenna.radiowaves.left.and.right"
+        case .heater: return "fan.fill"
         }
     }
 }
@@ -142,7 +144,26 @@ enum Keys {
         case "Forward": return KeyInfo(symbol: "forward.fill", label: "")
         case "Netflix": return KeyInfo(symbol: "", label: "NETFLIX")
         case "Youtube": return KeyInfo(symbol: "play.rectangle.fill", label: "YouTube")
-        default: return KeyInfo(symbol: "", label: name)
+        case "Swing": return KeyInfo(symbol: "arrow.left.and.right", label: T("Swing", "Salınım"))
+        case "Swing_v": return KeyInfo(symbol: "arrow.up.and.down", label: T("Swing", "Salınım"))
+        case "Timer": return KeyInfo(symbol: "timer", label: T("Timer", "Zamanlayıcı"))
+        case "Speed": return KeyInfo(symbol: "wind", label: T("Speed", "Hız"))
+        case "Speed_up": return KeyInfo(symbol: "wind", label: T("Speed +", "Hız +"))
+        case "Speed_dn": return KeyInfo(symbol: "wind", label: T("Speed −", "Hız −"))
+        case "Mode": return KeyInfo(symbol: "", label: T("Mode", "Mod"))
+        case "Temp": return KeyInfo(symbol: "thermometer.medium", label: T("Temp", "Sıcaklık"))
+        case "Temp_up": return KeyInfo(symbol: "thermometer.medium", label: T("Temp +", "Sıcaklık +"))
+        case "Temp_dn": return KeyInfo(symbol: "thermometer.medium", label: T("Temp −", "Sıcaklık −"))
+        case "Heat": return KeyInfo(symbol: "flame.fill", label: T("Heat", "Isıt"))
+        case "Cool": return KeyInfo(symbol: "snowflake", label: T("Cool", "Soğut"))
+        case "Low": return KeyInfo(symbol: "", label: T("Low", "Düşük"))
+        case "Medium": return KeyInfo(symbol: "", label: T("Medium", "Orta"))
+        case "High": return KeyInfo(symbol: "", label: T("High", "Yüksek"))
+        case "Night": return KeyInfo(symbol: "moon.fill", label: T("Night", "Gece"))
+        case "Flame": return KeyInfo(symbol: "flame", label: T("Flame", "Alev"))
+        case "Light": return KeyInfo(symbol: "lightbulb.fill", label: T("Light", "Işık"))
+        case "Display": return KeyInfo(symbol: "", label: T("Display", "Ekran"))
+        default: return KeyInfo(symbol: "", label: name.replacingOccurrences(of: "_", with: " "))
         }
     }
 }
@@ -176,16 +197,37 @@ func friendly(_ error: Error) -> String {
     return error.localizedDescription
 }
 
+/// Ham set adi "~ Lasko_CT22445" -> "Lasko CT22445"
+func remoteName(_ title: String) -> String {
+    (title.hasPrefix("~ ") ? String(title.dropFirst(2)) : title).replacingOccurrences(of: "_", with: " ")
+}
+
+/// Isitici/vantilator taramasindan once gosterilen uyari
+enum HeaterWarning {
+    static var title: String { T("A heater may turn on", "Isıtıcı açılabilir") }
+    static var text: String {
+        T("Turn the device on first, stay next to it and keep things away from it. Codes are sent one at a time, only when you tap.",
+          "Önce cihazı aç, başında dur ve önünü boş tut. Kodlar yalnızca sen dokundukça tek tek gönderilir.")
+    }
+}
+
 extension TestKey {
-    var title: String {
+    /// Ekrandaki sira; ilki varsayilandir (isiticida Power: her kumandada var)
+    static func order(_ c: DeviceCategory) -> [TestKey] { c == .heater ? [.power, .mute, .volumeUp] : [.volumeUp, .mute, .power] }
+    func title(_ c: DeviceCategory) -> String {
+        if c == .heater, self != .power { return Keys.info(self == .mute ? "Swing" : "Timer").label }
         switch self {
         case .power: return "Power"
         case .mute: return "Mute"
         case .volumeUp: return T("Vol +", "Ses +")
         }
     }
-    var hint: String { self == .power ? T("Device off", "Cihaz kapalıyken") : T("Device on", "Cihaz açıkken") }
-    var symbol: String {
+    /// Isiticida Power da cihaz acikken denenir: dogru kod onu kapatir
+    func hint(_ c: DeviceCategory) -> String {
+        self == .power && c != .heater ? T("Device off", "Cihaz kapalıyken") : T("Device on", "Cihaz açıkken")
+    }
+    func symbol(_ c: DeviceCategory) -> String {
+        if c == .heater, self != .power { return Keys.info(self == .mute ? "Swing" : "Timer").symbol }
         switch self {
         case .power: return "power"
         case .mute: return "speaker.slash.fill"

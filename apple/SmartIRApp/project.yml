@@ -24,8 +24,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Smart IR
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "9"
         NSBluetoothAlwaysUsageDescription: Connects to your Flipper Zero to send and receive infrared signals.
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.utilities
@@ -60,8 +60,8 @@ targets:
       path: Watch/Info.plist
       properties:
         CFBundleDisplayName: Smart IR
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "9"
         WKApplication: true
         WKCompanionAppBundleIdentifier: dev.canata.smartir
         NSBluetoothAlwaysUsageDescription: Connects to your Flipper Zero to send infrared signals.

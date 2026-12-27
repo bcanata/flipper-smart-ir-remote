@@ -133,6 +133,10 @@ struct ScanView: View {
     @State private var hit: CodeRef?
     @State private var loop: Task<Void, Never>?
     @State private var flash = 0
+    @State private var warn = false
+    @State private var warned = false
+    @Environment(\.dismiss) private var dismiss
+    private var oneByOne: Bool { model.category.oneByOne }
 
     var body: some View {
         let db = model.database
@@ -143,13 +147,13 @@ struct ScanView: View {
 
                 // Deneme tusu
                 HStack(spacing: 10) {
-                    ForEach([TestKey.volumeUp, .mute, .power]) { k in
+                    ForEach(TestKey.order(model.category)) { k in
                         let sel = k == testKey
                         Button { testKey = k } label: {
                             VStack(spacing: 6) {
-                                Image(systemName: k.symbol).font(.title3)
-                                Text(k.title).font(.footnote.weight(.semibold))
-                                Text(k.hint).font(.caption2).opacity(0.75)
+                                Image(systemName: k.symbol(model.category)).font(.title3)
+                                Text(k.title(model.category)).font(.footnote.weight(.semibold))
+                                Text(k.hint(model.category)).font(.caption2).opacity(0.75)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 12)
                             .foregroundStyle(sel ? .white : .primary)
@@ -181,7 +185,8 @@ struct ScanView: View {
                     .scaleEffect(flash % 2 == 1 ? 1.04 : 1)
                     .animation(.spring(response: 0.2, dampingFraction: 0.5), value: flash)
 
-                    Text(current.flatMap { db?.title(of: $0) } ?? T("Press play to start", "Başlamak için oynat'a bas"))
+                    Text(current.flatMap { db?.title(of: $0) } ?? (oneByOne ? T("Tap Next to send the first code", "İlk kod için Sonraki'ne dokun")
+                        : T("Press play to start", "Başlamak için oynat'a bas")))
                         .font(.title3.weight(.bold)).multilineTextAlignment(.center)
                     Text(current.flatMap { db?.describe($0) } ?? " ")
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -194,13 +199,16 @@ struct ScanView: View {
                 HStack(spacing: 10) {
                     control(T("Previous", "Önceki"), "backward.end.fill") { step(-1) }
                     control(T("Resend", "Tekrar"), "arrow.counterclockwise") { step(0) }
-                    Button { running ? pause() : start() } label: {
-                        Image(systemName: running ? "pause.fill" : "play.fill")
+                    Button { oneByOne ? step(1) : running ? pause() : start() } label: {
+                        Image(systemName: oneByOne ? "forward.end.fill" : running ? "pause.fill" : "play.fill")
                             .font(.title.weight(.bold))
                             .frame(width: 72, height: 72)
                     }
                     .buttonStyle(KeyStyle(shape: .circle, tint: .flipper))
                     .frame(width: 72, height: 72)
+                    .accessibilityLabel(oneByOne ? T("Next", "Sonraki") : running ? T("Pause", "Duraklat") : T("Play", "Oynat"))
+                    .disabled(oneByOne && index >= list.count - 1)
+                    if !oneByOne {
                     control(T("Next", "Sonraki"), "forward.end.fill") { step(1) }
                     Menu {
                         Picker(T("Interval", "Aralık"), selection: $interval) {
@@ -215,6 +223,7 @@ struct ScanView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 60)
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
                     }
                 }
                 .disabled(list.isEmpty)
@@ -244,13 +253,30 @@ struct ScanView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { ConnectionPill() } }
         .navigationDestination(item: $hit) { code in
-            if let db = model.database { RemoteView(remote: db.remote(for: code), suggestedName: title) }
+            if let db = model.database {
+                let same = db.remotes(sharing: code, testKey: testKey, brand: brand)
+                if same.count > 1 {
+                    SameCodeView(codes: same)
+                } else {
+                    RemoteView(remote: db.remote(for: code), suggestedName: oneByOne && brand == nil ? db.title(of: code) : title)
+                }
+            }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: flash)
-        .onAppear(perform: rebuild)
+        .onAppear {
+            if list.isEmpty { testKey = TestKey.order(model.category)[0] }
+            if list.isEmpty || !oneByOne { rebuild() }
+            if oneByOne && !warned { warn = true }
+        }
+        .alert(HeaterWarning.title, isPresented: $warn) {
+            Button(T("Continue", "Devam")) { warned = true }
+            Button(T("Cancel", "Vazgeç"), role: .cancel) { dismiss() }
+        } message: { Text(HeaterWarning.text) }
         .onChange(of: testKey) { _, _ in rebuild() }
         .onDisappear(perform: pause)
     }
+
+    private var brand: Brand? { if case .brand(let b) = source { return b }; return nil }
 
     private func control(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -303,6 +329,30 @@ struct ScanView: View {
     private func pause() {
         running = false
         loop?.cancel()
+    }
+}
+
+/// Tepki veren kodu birden cok kumanda kullaniyor: kullanici kendininkini secer
+struct SameCodeView: View {
+    @EnvironmentObject var model: AppModel
+    let codes: [CodeRef]
+
+    var body: some View {
+        List {
+            Section {
+                if let db = model.database {
+                    ForEach(codes, id: \.self) { c in
+                        let name = remoteName(db.title(of: c))
+                        NavigationLink(name) { RemoteView(remote: db.remote(for: c), suggestedName: name) }
+                    }
+                }
+            } footer: {
+                Text(T("These remotes use the same code. Pick the one that looks like yours; if some buttons do nothing, try another.",
+                       "Bu kumandalar aynı kodu kullanıyor. Seninkine benzeyeni seç; bazı tuşlar çalışmazsa başka birini dene."))
+            }
+        }
+        .navigationTitle(T("\(codes.count) remotes", "\(codes.count) kumanda"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -366,7 +416,7 @@ struct IdentifyView: View {
             if e.decoded {
                 Text("\(e.protocolName) · addr \(String(e.address, radix: 16, uppercase: true)) · cmd \(String(e.command, radix: 16, uppercase: true))")
                     .font(.callout.monospaced()).foregroundStyle(.secondary)
-                if let db = model.database, let c = db.family(protocolName: e.protocolName, address: e.address) {
+                if let db = model.database, let c = db.family(protocolName: e.protocolName, address: e.address, command: e.command) {
                     Label(db.title(of: c), systemImage: "checkmark.seal.fill")
                         .font(.title3.weight(.bold)).foregroundStyle(.green)
                     Button { match = c } label: {

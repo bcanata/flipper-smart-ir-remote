@@ -61,13 +61,17 @@ class PhonePatternTest {
     @Test
     fun `patterns fit the phone limits and keep the original timings`() {
         val raw = TestDb.all.values.flatMap { it.allRawSignals() }
+        val long = sortedMapOf<String, Int>()
         var split = 0
         var tooLong = 0
         for (s in raw) {
             val p = IrEncoder.encode(s)!!
             val c = p.forPhone()
             assertTrue(c.isNotEmpty() && c.all { it.timings.size % 2 == 0 && it.timings.all { t -> t > 0 } })
-            if (c.any { it.timings.sum() > 200_000 }) tooLong++
+            if (c.any { it.timings.sum() > 200_000 }) {
+                tooLong++
+                long.merge(TestDb.all.entries.first { s in it.value.allRawSignals() }.key.id, 1, Int::plus)
+            }
             val j = joined(c)
             assertTrue(j.sumOf { it.toLong() } < 1_900_000)
             val n = minOf(j.size, p.timings.size)
@@ -76,7 +80,7 @@ class PhonePatternTest {
             if (c.size > 1) split++
         }
         assertTrue("$split", split > 400)
-        assertEquals(3, tooLong) // Bell_Sat_CAN: 225 ms suren, araliksiz uc tus
+        assertEquals("$long", 8, tooLong) // araliksiz 200 ms suren vantilator/isitici kayitlari
     }
 
     @Test
