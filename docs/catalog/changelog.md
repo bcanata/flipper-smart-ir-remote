@@ -1,5 +1,6 @@
 v0.13:
-- Remove a remote from the favorites: hold OK in the Favorites menu, or use the last item of the opened remote
+- Hold OK in the Favorites menu to rename a remote or remove it from the favorites
+- The last item of an opened favorite also removes it
 
 v0.12:
 - Apple Watch support

@@ -10,7 +10,7 @@ Instead of sending a long list of Power codes, it tries code families (protocol 
 - **Identify:** point a working remote at the Flipper and press a key. The app decodes it and opens the matching remote.
 - **Brand list:** scan only the codes of one brand.
 - **Save:** remotes are saved as normal .ir files in the infrared folder, so the built-in Infrared app can open them.
-- **Favorites:** add a remote to the Flipper favorites and open it from the app. Hold OK to remove it.
+- **Favorites:** add a remote to the Flipper favorites and open it from the app. Hold OK to rename or remove it.
 - **Language:** English by default, Turkish in the menu.
 
 ## How to use
