@@ -107,6 +107,9 @@ uint16_t uir_db_komutlar(const UirDb* db, const UirFam* f, UirCmd* out, uint16_t
 /* (protokol adi, adres) ile aile ara; yoksa -1 */
 int uir_db_aile_bul(const UirDb* db, const char* proto, uint32_t address);
 
+/* Ayni adresi paylasan birden cok aile varsa (vantilator/isitici) komutu da taniyani secer */
+int uir_db_aile_komutla_bul(const UirDb* db, const char* proto, uint32_t address, uint32_t command);
+
 const char* uir_db_ad(const UirDb* db, uint8_t ad);
 
 bool uir_db_set(const UirDb* db, uint16_t idx, UirSet* out);

@@ -46,6 +46,7 @@ typedef enum {
     KatSes,
     KatProj,
     KatUydu,
+    KatIsi, /* vantilator, isitici, elektrikli somine: tarama hep elle */
     KatSayisi,
 } Kat;
 static const char* const kat_dosya[KatSayisi] = {
@@ -53,10 +54,12 @@ static const char* const kat_dosya[KatSayisi] = {
     APP_ASSETS_PATH("ses.uir"),
     APP_ASSETS_PATH("projeksiyon.uir"),
     APP_ASSETS_PATH("uydu.uir"),
+    APP_ASSETS_PATH("isitici.uir"),
 };
-static const YaziId kat_ad[KatSayisi] = {Y_KAT_TV, Y_KAT_SES, Y_KAT_PROJ, Y_KAT_UYDU};
+static const YaziId kat_ad[KatSayisi] = {Y_KAT_TV, Y_KAT_SES, Y_KAT_PROJ, Y_KAT_UYDU, Y_KAT_ISI};
 static const Icon* kat_ikon(uint8_t k) {
     return k == KatSes ? &I_kat_ses_14x14 : k == KatProj ? &I_kat_proj_14x14 : k == KatUydu ? &I_kat_uydu_14x14 :
+           k == KatIsi  ? &I_kat_isi_14x14 :
                                                                                &I_kat_tv_14x14;
 }
 uint8_t uir_dil = DilEn;
@@ -102,7 +105,9 @@ typedef enum {
     MenuDil,
 } MenuId;
 
-static const char* test_ad(uint8_t test) {
+/* uc deneme yuvasi; isitici/vantilatorde Mute ve Ses+ yerine Swing ve Timer (tools/db_uret.py TEST_ISI) */
+static const char* test_ad(uint8_t test, bool isi) {
+    if(isi && test) return Y(test == 1 ? Y_TEST_SALIN : Y_TEST_SAAT);
     return Y(test == 0 ? Y_TEST_POWER : test == 1 ? Y_TEST_MUTE : Y_TEST_SES);
 }
 
@@ -132,6 +137,8 @@ typedef struct {
     uint8_t test;
     char marka[24]; /* bos degilse markaya gore tarama */
     bool tv; /* TV kategorisi: ipuclarinda "TV" yazilir */
+    bool isi; /* vantilator/isitici: uyari, tek tek gonderim */
+    bool uyari;
     bool secim; /* deneme tusu secim ekrani */
     bool ham;
     char set_ad[32];
@@ -201,6 +208,7 @@ typedef struct {
     int32_t gonderilen;
     bool tara_calis;
     bool tara_secim;
+    bool tara_uyari; /* KatIsi: tarama oncesi uyari ekrani */
     uint16_t gecikme;
     uint8_t test;
 
@@ -405,6 +413,8 @@ static void tara_model_guncelle(App* a) {
             m->test = a->test;
             m->secim = a->tara_secim;
             m->tv = a->kat == KatTv;
+            m->isi = a->kat == KatIsi;
+            m->uyari = a->tara_uyari;
             strlcpy(m->marka, a->marka_idx >= 0 ? a->marka_ad : "", sizeof(m->marka));
             m->ham = hs != NULL;
             if(hs) {
@@ -756,7 +766,8 @@ static void kumanda_submenu_cb(void* ctx, uint32_t idx) {
 
 /* secim ekraninda Yukari/Asagi sirasi: Ses+, Mute, Power (UirFam.test_cmd indeksleri) */
 static const uint8_t test_sira[3] = {2, 1, 0};
-static const Icon* test_ikon(uint8_t test) {
+static const Icon* test_ikon(uint8_t test, bool isi) {
+    if(isi && test) return test == 1 ? &I_salin_10x10 : &I_saat_10x10;
     return test == 2 ? &I_ses_10x10 : test == 1 ? &I_mute_10x10 : &I_power_10x10;
 }
 
@@ -767,9 +778,19 @@ static void tara_ac(App* a) {
     a->liste_say = 0;
     a->gonderilen = -1;
     a->tara_secim = true;
+    a->tara_uyari = a->kat == KatIsi;
     tara_model_guncelle(a);
     furi_mutex_release(a->mtx);
     view_dispatcher_switch_to_view(a->vd, VTara);
+}
+
+/* mtx tutulurken; liste hazirsa taramayi baslatir. Isiticida kendiliginden ilerlemez: ilk kod
+ * gonderilir, sonrakileri kullanici tek tek ister */
+static void tara_yurut(App* a) {
+    a->gonderilen = -1;
+    a->tara_secim = false;
+    a->tara_calis = a->kat != KatIsi;
+    if(a->kat == KatIsi) tara_gonder(a, 0);
 }
 
 /* mtx tutulurken; liste bos kalirsa false */
@@ -789,9 +810,7 @@ static bool tara_baslat(App* a) {
             if(uygun) a->liste[a->liste_say++] = k;
         }
         if(!a->liste_say) return false;
-        a->gonderilen = -1;
-        a->tara_secim = false;
-        a->tara_calis = true;
+        tara_yurut(a);
         return true;
     }
     for(uint16_t i = 0; i < a->db.h.n_fam; i++) {
@@ -801,10 +820,9 @@ static bool tara_baslat(App* a) {
     /* cozulemeyen ham sinyaller en sonda */
     for(uint16_t i = 0; i < a->db.h.n_hamset; i++)
         if(a->db.hamset[i].tara & bit) a->liste[a->liste_say++] = LISTE_HAM | i;
-    a->gonderilen = -1;
-    a->tara_secim = false;
-    a->tara_calis = a->liste_say > 0;
-    return a->liste_say > 0;
+    if(!a->liste_say) return false;
+    tara_yurut(a);
+    return true;
 }
 
 static void tara_ciz(Canvas* c, void* model) {
@@ -812,13 +830,22 @@ static void tara_ciz(Canvas* c, void* model) {
     char s[48];
     canvas_clear(c);
 
+    if(m->uyari) {
+        canvas_set_font(c, FontPrimary);
+        canvas_draw_str_aligned(c, 64, 2, AlignCenter, AlignTop, Y(Y_ISI_BASLIK));
+        canvas_set_font(c, FontSecondary);
+        elements_multiline_text_aligned(c, 64, 16, AlignCenter, AlignTop, Y(Y_ISI_UYARI));
+        elements_button_center(c, Y(Y_ISI_TAMAM));
+        return;
+    }
     if(m->secim) {
         canvas_set_font(c, FontPrimary);
         canvas_draw_str(c, 0, 10, Y(Y_DENEME));
         canvas_set_font(c, FontSecondary);
         const char* kapali = m->tv ? Y(Y_TV_KAPALI) : Y(Y_CIHAZ_KAPALI);
         const char* acik = m->tv ? Y(Y_TV_ACIK) : Y(Y_CIHAZ_ACIK);
-        const char* aciklama[3] = {kapali, acik, acik};
+        /* isitici: Power da acikken denenir, dogru kod cihazi kapatir */
+        const char* aciklama[3] = {m->isi ? acik : kapali, acik, acik};
         for(uint8_t i = 0; i < 3; i++) {
             uint8_t t = test_sira[i];
             int y = 14 + i * 12;
@@ -826,8 +853,8 @@ static void tara_ciz(Canvas* c, void* model) {
                 canvas_draw_rbox(c, 0, y, 128, 12, 2);
                 canvas_set_color(c, ColorWhite);
             }
-            canvas_draw_icon(c, 3, y + 1, test_ikon(t));
-            canvas_draw_str(c, 17, y + 10, test_ad(t));
+            canvas_draw_icon(c, 3, y + 1, test_ikon(t, m->isi));
+            canvas_draw_str(c, 17, y + 10, test_ad(t, m->isi));
             canvas_draw_str_aligned(c, 124, y + 2, AlignRight, AlignTop, aciklama[t]);
             canvas_set_color(c, ColorBlack);
         }
@@ -835,9 +862,9 @@ static void tara_ciz(Canvas* c, void* model) {
         return;
     }
 
-    canvas_draw_icon(c, 0, 0, test_ikon(m->test));
+    canvas_draw_icon(c, 0, 0, test_ikon(m->test, m->isi));
     canvas_set_font(c, FontPrimary);
-    canvas_draw_str(c, 14, 9, m->marka[0] ? m->marka : test_ad(m->test));
+    canvas_draw_str(c, 14, 9, m->marka[0] ? m->marka : test_ad(m->test, m->isi));
     canvas_set_font(c, FontSecondary);
     snprintf(s, sizeof(s), "%u / %u", m->toplam ? m->pos + 1 : 0, m->toplam);
     canvas_draw_str_aligned(c, 127, 1, AlignRight, AlignTop, s);
@@ -866,7 +893,7 @@ static void tara_ciz(Canvas* c, void* model) {
         elements_button_right(c, Y(Y_HIZLI));
     } else {
         canvas_draw_str_aligned(
-            c, 64, 44, AlignCenter, AlignTop, m->bitti ? Y(Y_BITTI) : Y(Y_DURAKLADI));
+            c, 64, 44, AlignCenter, AlignTop, m->bitti ? Y(Y_BITTI) : Y(m->isi ? Y_TEK_TEK : Y_DURAKLADI));
         elements_button_left(c, Y(Y_ONCEKI));
         elements_button_center(c, Y(Y_BU));
         elements_button_right(c, Y(Y_SONRAKI));
@@ -887,7 +914,9 @@ static bool tara_giris(InputEvent* e, void* ctx) {
     }
     furi_mutex_acquire(a->mtx, FuriWaitForever);
     int16_t ac_set = -1, ac_fam = -1, ac_ham = -1;
-    if(a->tara_secim) {
+    if(a->tara_uyari) {
+        if(e->key == InputKeyOk && kisa) a->tara_uyari = false;
+    } else if(a->tara_secim) {
         uint8_t i = 0;
         while(test_sira[i] != a->test) i++;
         if(e->key == InputKeyUp && kisa) a->test = test_sira[(i + 2) % 3];
@@ -911,11 +940,11 @@ static bool tara_giris(InputEvent* e, void* ctx) {
                 ac_fam = (int16_t)l;
                 ac_set = a->db.fam[ac_fam].set;
             }
-        } else if(e->key == InputKeyDown && kisa && a->gonderilen < a->liste_say - 1) {
+        } else if(e->key == InputKeyDown && kisa && a->kat != KatIsi && a->gonderilen < a->liste_say - 1) {
             a->tara_calis = true;
-        } else if(e->key == InputKeyLeft && tekrar) {
+        } else if(e->key == InputKeyLeft && (a->kat == KatIsi ? kisa : tekrar)) {
             tara_gonder(a, a->gonderilen > 0 ? a->gonderilen - 1 : 0);
-        } else if(e->key == InputKeyRight && tekrar) {
+        } else if(e->key == InputKeyRight && (a->kat == KatIsi ? kisa : tekrar)) {
             tara_gonder(a, a->gonderilen + 1);
         } else if(e->key == InputKeyUp && kisa) {
             tara_gonder(a, a->gonderilen < 0 ? 0 : a->gonderilen);
@@ -939,7 +968,7 @@ static void tani_rx_cb(void* ctx, InfraredWorkerSignal* sig) {
     App* a = ctx;
     if(!infrared_worker_signal_is_decoded(sig)) return;
     const InfraredMessage* m = infrared_worker_get_decoded_signal(sig);
-    int fam = uir_db_aile_bul(&a->db, infrared_get_protocol_name(m->protocol), m->address);
+    int fam = uir_db_aile_komutla_bul(&a->db, infrared_get_protocol_name(m->protocol), m->address, m->command);
     with_view_model(
         a->v_tani,
         TaniModel * t,
@@ -1851,7 +1880,7 @@ static void bag_isle(App* a, const UirCerceve* f) {
         uint8_t yeni[UIR_BELIRTEC_BOY];
         bool yeni_var = false;
         uint8_t onay = bag_kimlik(a, f, yeni, &yeni_var);
-        const char* surum = "0.13";
+        const char* surum = "0.14";
         const char* cihaz = furi_hal_version_get_name_ptr();
         if(!cihaz) cihaz = "Zero";
         uint8_t n = 0;

@@ -22,7 +22,7 @@ if os.environ.get("PYTHONHASHSEED") != "0":
     os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, PYTHONHASHSEED="0"))
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ortak import FLIPPER_AD, KANON, kanonik, oku_tum  # noqa: E402
+from ortak import FLIPPER_AD, KANON, KANON_ISI, kanonik, kanonik_isi, oku_tum  # noqa: E402
 
 HDR = struct.Struct("<4sHHHHHHIIIIIIHHIIII")  # 60 bayt (v2)
 HDR2 = struct.Struct("<HHII27HH")  # 68 bayt (v4): n_marka, n_mkod, off_marka, off_mkod, harf[27], pad
@@ -31,7 +31,7 @@ MKOD = struct.Struct("<H")  # aile indeksi ya da 0x8000|ham set indeksi
 MARKA_KOD_MAX = 24
 MARKA_DEGIL = re.compile(r"^(tv|ek|unknown|brandunknown|unknownbrand|generic|universal.*|remote.*|hotels?|"
                          r"misc.*|other|various|noname|audio|projectors?|tvs?|soundbars?|speakers?|"
-                         r"cable.?boxes|dvb.?t|tv.?tuner|streaming.?devices|cd.?players)$", re.I)
+                         r"heaters?|fans?|fireplaces?|cable.?boxes|dvb.?t|tv.?tuner|streaming.?devices|cd.?players)$", re.I)
 RSET = struct.Struct("<32sHHHHHHBBH")  # 48: ad, raw_first, raw_count, test[3], tara, kod, pad, adres
 RAW = struct.Struct("<IHBBIf")  # 16: veri ofseti, sure sayisi, ad, pad, frekans, duty
 SET = struct.Struct("<32sHBBHH")  # 40
@@ -44,6 +44,39 @@ KOD_ID = {"JVC": 1, "Sharp": 2, "Mitsubishi": 3, "Thomson": 4, "Denon": 5}  # ui
 TR_MARKA = re.compile(r"grundig|vestel|ar[cç]elik|beko|regal|finlux|telefunken|seg|sunny|altus|profilo|nordmende|hitachi|jvc|toshiba", re.I)
 
 TEST = ("power", "mute", "vol_up")
+# Isitici/vantilatorde ses yok: ayni uc yuvaya zararsiz ve gozle gorulen tuslar konur (uni_ir.c test_ad ile ayni sira)
+TEST_ISI = ("Power", "Swing", "Timer")
+TEST_YEDEK = {"Power": "Power_off"}  # ac/kapa ayri olan kumandalarda acik cihazi kapatan tus denenir
+
+
+def test_tusu(t, tuslar):
+    """t yuvasinda denenecek tusun adi; yoksa None"""
+    return t if t in tuslar else TEST_YEDEK[t] if TEST_YEDEK.get(t) in tuslar else None
+
+
+def varyantlar(dosyalar):
+    """(dosya, protokol, adres) -> varyant no. NEC 0x0000 gibi genel adresleri onlarca farkli cihaz kullanir;
+    tuslari celisen dosyalar ayni ailede birlesmesin, ortak tusu olan ve celismeyenler birlessin."""
+    tus = collections.defaultdict(dict)
+    for rel, sigs in dosyalar.items():
+        for s in sigs:
+            if s["type"] == "parsed":
+                tus[(rel, s["protocol"], hex_u32(s["address"]))].setdefault(kanonik(s["name"]), hex_u32(s["command"]))
+    kume, sonuc = collections.defaultdict(list), {}
+    for (rel, p, adr), t in sorted(tus.items(), key=lambda x: (-len(x[1]), x[0])):
+        en, en_i = 0, None
+        for i, k in enumerate(kume[(p, adr)]):
+            ters = {c: n for n, c in k.items()}
+            celiski = any(k.get(n, c) != c or ters.get(c, n) != n for n, c in t.items())
+            ortak_say = sum(k.get(n) == c for n, c in t.items())
+            if not celiski and ortak_say > en:
+                en, en_i = ortak_say, i
+        if en_i is None:
+            en_i = len(kume[(p, adr)])
+            kume[(p, adr)].append({})
+        kume[(p, adr)][en_i].update(t)
+        sonuc[(rel, p, adr)] = en_i
+    return sonuc
 TURKIYE = [  # önce denenecek aileler (Vestel, Arçelik/Grundig, Samsung, LG ...)
     ("RC5", 0x01), ("RC5", 0x00), ("RC5", 0x03), ("NECext", 0x7F00), ("NECext", 0x0000),
     ("Samsung32", 0x07), ("NEC", 0x04), ("NECext", 0x7D02), ("NEC", 0x40), ("RC6", 0x00),
@@ -93,7 +126,10 @@ def main():
             cikti_dizin = o.split("=", 1)[1]
     kok = argv[0]
     dosyalar = oku_tum(kok, kategori)
-    global TURKIYE
+    global TURKIYE, TEST, AD_SIRA, FLIPPER_AD, kanonik
+    if kategori == "isitici":
+        TEST, AD_SIRA, kanonik = TEST_ISI, list(KANON_ISI), kanonik_isi
+        FLIPPER_AD = {a: a for a in AD_SIRA}
     if kategori != "tv":
         TURKIYE = []  # Turkiye onceligi yalniz TV aileleri icin
     for ek in argv[1:]:  # Flipper'ın kendi tv.ir / audio.ir / projectors.ir dosyaları
@@ -104,13 +140,23 @@ def main():
     import protokol_bul
     print("protokol bulma:", dict(protokol_bul.coz(dosyalar, HAM_COZ)), file=sys.stderr)
 
+    if kategori == "isitici":  # ozel adlar: ad tablosu 1 bayt, en sik gecenler
+        say = collections.Counter(kanonik(s["name"]) for sigs in dosyalar.values() for s in sigs)
+        AD_SIRA += [a for a, _ in sorted(say.items(), key=lambda x: (-x[1], str(x[0]))) if a and a not in FLIPPER_AD][:250 - len(AD_SIRA)]
+        FLIPPER_AD = {a: a for a in AD_SIRA}
+    vary = varyantlar(dosyalar) if kategori == "isitici" else None
+
+    def anahtar(rel, s):
+        a = (s["protocol"], hex_u32(s["address"]))
+        return a + (vary[(rel,) + a],) if vary else a
+
     aile_dosya = collections.defaultdict(set)
     oy = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     for rel, sigs in dosyalar.items():
         for s in sigs:
             if s["type"] != "parsed":
                 continue
-            a = (s["protocol"], hex_u32(s["address"]))
+            a = anahtar(rel, s)
             aile_dosya[a].add(rel)
             oy[a][hex_u32(s["command"])][kanonik(s["name"])] += 1
 
@@ -125,7 +171,7 @@ def main():
 
     bir = collections.Counter()
     for rel, sigs in dosyalar.items():
-        aa = sorted({(s["protocol"], hex_u32(s["address"])) for s in sigs if s["type"] == "parsed"})
+        aa = sorted({anahtar(rel, s) for s in sigs if s["type"] == "parsed"})
         for i in range(len(aa)):
             for j in range(i + 1, len(aa)):
                 bir[(aa[i], aa[j])] += 1
@@ -176,7 +222,7 @@ def main():
                     en_iyi[isim] = (cmd, v)
             cs = [(cmd, isim if isim and en_iyi[isim][0] == cmd else None, v) for cmd, isim, v in cs]
             cs.sort(key=lambda x: (x[1] is None, ad_idx.get(x[1], 999), x[0]))
-            test = {t: en_iyi[t][0] for t in TEST if t in en_iyi}
+            test = {t: en_iyi[test_tusu(t, en_iyi)][0] for t in TEST if test_tusu(t, en_iyi)}
             mask = sum(1 << i for i, t in enumerate(TEST) if t in test)
             aileler.append(dict(anahtar=a, proto=protos.index(a[0]), proto_ad=a[0], mask=mask, set=si, addr=a[1],
                                 cmd_first=len(komutlar), cmd_count=len(cs), files=len(aile_dosya[a]),
@@ -274,7 +320,9 @@ def ham_setleri(dosyalar, ad_idx):
             t = [abs(int(x)) for x in s["data"].split()]
             if not 4 <= len(t) <= 1024:
                 continue
-            anahtar = ("aile",) + tuple(map(str, s["ham_aile"])) if "ham_aile" in s else ("dosya", rel)
+            # isitici: farkli cihazlar ayni bicimi paylasiyor, dosya basina ayri tutulur
+            anahtar = (("aile",) + tuple(map(str, s["ham_aile"])) if "ham_aile" in s and TEST is not TEST_ISI else
+                       ("dosya", rel))
             g = gruplar[anahtar]
             g["dosya"].add(rel)
             g["ham_aile"] = s.get("ham_aile")
@@ -287,7 +335,8 @@ def ham_setleri(dosyalar, ad_idx):
             sayac = collections.Counter(x[0] for x in liste)
             en = sayac.most_common(1)[0][0]
             tuslar[k] = next(x[1:] for x in liste if x[0] == en) + ((en or 0) & 0xFF,)
-        if not any(t in tuslar for t in TEST):
+        # isitici: deneme tusu olmayan kumanda taranmaz ama marka listesinden acilabilir
+        if not any(test_tusu(t, tuslar) for t in TEST) and not (TEST is TEST_ISI and len(tuslar) > 1):
             continue
         markalar = collections.Counter(m for m in (marka(r) for r in g["dosya"]) if m and not GURULTU.search(m))
         mk = "/".join(m for m, _ in markalar.most_common(2)) or "?"
@@ -307,8 +356,8 @@ def ham_setleri(dosyalar, ad_idx):
     adaylar.sort(key=lambda x: x[:4])
     for *_, ad, tuslar, kod, adres, dosyalar_ in adaylar:
         tara = 0
-        for i, t in enumerate(TEST):
-            if t in tuslar:
+        for i, t in enumerate(test_tusu(t, tuslar) for t in TEST):
+            if t:
                 imza = tuple(round(x / 100) for x in tuslar[t][0][:64])
                 if imza not in goruldu[i]:
                     goruldu[i].add(imza)
@@ -319,7 +368,7 @@ def ham_setleri(dosyalar, ad_idx):
             t, frek, duty, komut = tuslar[k]
             hamlar.append(dict(off=len(veri), n=len(t), ad=ad_idx[k], frek=frek, duty=duty, komut=komut))
             veri += struct.pack(f"<{len(t)}H", *(min(x, 65535) for x in t))
-        test = [first + sira.index(t) if t in tuslar else 0xFFFF for t in TEST]
+        test = [first + sira.index(t) if t else 0xFFFF for t in (test_tusu(t, tuslar) for t in TEST)]
         setler.append(dict(ad=("~ " + ad)[:AD_MAX], first=first, count=len(sira), test=test, tara=tara, kod=kod, adres=adres,
                            dosyalar=dosyalar_))
     return setler, hamlar, veri

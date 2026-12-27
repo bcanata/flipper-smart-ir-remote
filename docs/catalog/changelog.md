@@ -1,3 +1,7 @@
+v0.14:
+- New device type: fans, heaters and electric fireplaces
+- Fan and heater codes are sent one at a time, after a warning
+
 v0.13:
 - Hold OK in the Favorites menu to rename a remote or remove it from the favorites
 - The last item of an opened favorite also removes it

@@ -61,6 +61,20 @@ int uir_db_aile_bul(const UirDb* db, const char* proto, uint32_t address) {
     return -1;
 }
 
+int uir_db_aile_komutla_bul(const UirDb* db, const char* proto, uint32_t address, uint32_t command) {
+    int ilk = uir_db_aile_bul(db, proto, address);
+    for(int i = ilk; i >= 0 && i < db->h.n_fam; i++) {
+        const UirFam* f = &db->fam[i];
+        if(f->proto != db->fam[ilk].proto || f->address != address) continue;
+        for(uint16_t j = 0; j < f->cmd_count; j++) {
+            UirCmd c;
+            if(!db->oku(db->ctx, db->h.off_cmd + (f->cmd_first + j) * (uint32_t)sizeof(c), &c, sizeof(c))) break;
+            if(c.command == command) return i;
+        }
+    }
+    return ilk;
+}
+
 const char* uir_db_ad(const UirDb* db, uint8_t ad) {
     return ad < db->h.n_name ? db->ad[ad] : NULL;
 }

@@ -31,8 +31,10 @@ can use in the stock Infrared app.
   open the whole remote.
 - **Identify**: point any working remote at the Flipper and press a key; the family is decoded
   and looked up directly, no scanning needed.
-- **Device categories**: TV, Audio (soundbars, AV receivers, speakers, CD), Projector and
-  Set-top box (cable/satellite/DVB-T/streaming). Switch with *Device* in the main menu.
+- **Device categories**: TV, Audio (soundbars, AV receivers, speakers, CD), Projector,
+  Set-top box (cable/satellite/DVB-T/streaming) and Fan/Heater (fans, heaters, electric fireplaces). Switch with *Device* in the main menu.
+- **Fans and heaters are scanned by hand**: a warning comes first, then one code per key press, nothing is sent on its
+  own. Test keys are Timer, Swing and Power, all with the device on, so the right Power code turns it off.
 - **Brand list**: alphabetical, with the number of known codes per brand. Up/Down scrolls,
   Left/Right jumps to the previous/next letter. OK scans only that brand's codes (or opens the
   remote directly if the brand has a single code). Only the visible rows are read from the SD card,
@@ -135,6 +137,10 @@ plus the firmware's own `tv.ir` / `audio.ir` / `projectors.ir`:
 | Audio | 392 | 450 (248) | 14,733 | 49 | 195 |
 | Projector | 99 | 102 (79) | 2,991 | 22 | 83 |
 | Set-top box | 157 | 160 (116) | 4,415 | 39 | 161 |
+| Fan/Heater | 69 | 69 (67) | 428 | 138 | 131 |
+
+Fans and heaters have their own button names. Many unrelated devices share an address there (such as NEC `0x0000`), so
+remotes whose buttons conflict are kept apart, and most of the data is raw captures of one model each.
 
 Air conditioners are not included: they send the whole state in every frame and don't fit the
 family model.

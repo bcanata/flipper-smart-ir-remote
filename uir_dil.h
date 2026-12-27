@@ -87,6 +87,13 @@ typedef enum {
     Y_FAV_YENI_AD,
     Y_FAV_AD_VAR,
     Y_FAV_AD_HATA,
+    Y_KAT_ISI,
+    Y_TEST_SALIN,
+    Y_TEST_SAAT,
+    Y_ISI_BASLIK,
+    Y_ISI_UYARI,
+    Y_ISI_TAMAM,
+    Y_TEK_TEK,
     Y_SAYISI,
 } YaziId;
 
@@ -167,6 +174,13 @@ static const char* const yazi_en[Y_SAYISI] = {
     [Y_FAV_YENI_AD] = "New name",
     [Y_FAV_AD_VAR] = "Name already used",
     [Y_FAV_AD_HATA] = "Rename FAILED",
+    [Y_KAT_ISI] = "Fan/Heater",
+    [Y_TEST_SALIN] = "Swing",
+    [Y_TEST_SAAT] = "Timer",
+    [Y_ISI_BASLIK] = "A heater may turn on",
+    [Y_ISI_UYARI] = "Stay next to the device,\nkeep things away from it.\nCodes go one at a time.",
+    [Y_ISI_TAMAM] = "OK",
+    [Y_TEK_TEK] = "^ resend",
 };
 
 static const char* const yazi_tr[Y_SAYISI] = {
@@ -246,6 +260,13 @@ static const char* const yazi_tr[Y_SAYISI] = {
     [Y_FAV_YENI_AD] = "Yeni ad",
     [Y_FAV_AD_VAR] = "Bu ad kullaniliyor",
     [Y_FAV_AD_HATA] = "Adlandirma HATASI",
+    [Y_KAT_ISI] = "Fan/Isitici",
+    [Y_TEST_SALIN] = "Salinim",
+    [Y_TEST_SAAT] = "Zamanlayici",
+    [Y_ISI_BASLIK] = "Isitici acilabilir",
+    [Y_ISI_UYARI] = "Cihazin basinda dur,\nonunu bos tut.\nKodlar tek tek gonderilir.",
+    [Y_ISI_TAMAM] = "Tamam",
+    [Y_TEK_TEK] = "^ tekrar",
 };
 
 /* gecerli dil (uni_ir.c'de tanimli, ayarlardan yuklenir) */
